@@ -1,0 +1,76 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Pipeline: turnos · backend
+//
+// Job de Jenkins:  turnos-backend
+//   - Script Path : backend/Jenkinsfile
+//   - Branch      : */test   (test es la rama de despliegue)
+//   - Trigger     : GitHub hook trigger for GITScm polling (webhook)
+//
+// Despliega SOLO el backend. El frontend no se reinicia (--no-deps).
+// El .env real vive fuera del workspace: /home/ubuntu/turnos.env
+// ─────────────────────────────────────────────────────────────────────────────
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '3'))
+    timeout(time: 20, unit: 'MINUTES')
+  }
+
+  environment {
+    PROJECT  = 'turnos'
+    SERVICE  = 'backend'
+    ENV_FILE = '/home/ubuntu/turnos.env'
+  }
+
+  stages {
+    stage('Preflight') {
+      steps {
+        echo "Validando infraestructura (red, .env, docker)…"
+        sh 'bash scripts/preflight.sh "$ENV_FILE"'
+      }
+    }
+
+    stage('Verify') {
+      steps {
+        dir('backend') {
+          // Sin dependencias de framework de test: usa el runner nativo de Node.
+          sh 'node --version'
+          sh 'npm ci --no-audit --no-fund'
+          sh 'npm test'
+        }
+      }
+    }
+
+    stage('Docker build') {
+      steps {
+        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml build "$SERVICE"'
+      }
+    }
+
+    stage('Deploy') {
+      steps {
+        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml up -d --no-deps "$SERVICE"'
+      }
+    }
+
+    stage('Smoke test') {
+      steps {
+        // Verifica proceso arriba + HTTP /health + conexión real a MySQL.
+        sh 'bash scripts/smoke.sh backend'
+      }
+    }
+  }
+
+  post {
+    failure {
+      echo "── logs de turnos-$SERVICE ──"
+      sh 'docker logs --tail 120 "turnos-$SERVICE" 2>&1 || true'
+    }
+    always {
+      sh 'docker image prune -f >/dev/null 2>&1 || true'
+    }
+  }
+}

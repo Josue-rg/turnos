@@ -1,0 +1,8 @@
+# Fuerza LF en todo: Jenkins corre en Linux y un .sh con CRLF
+# falla con "bad interpreter: /bin/bash^M". Esto lo evita de raíz.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.webp binary
