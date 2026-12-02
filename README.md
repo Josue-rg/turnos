@@ -74,29 +74,24 @@ server {
 ## 3. Puesta en marcha (responsabilidad de la infraestructura)
 
 ```bash
-# 1. Crear la base y el usuario (una sola vez)
-docker exec -i mysql mysql -uroot -p'<root_pass>' < db/init.sql
-
-# 2. Crear el .env con los datos reales
+# 1. Crear el .env con los datos que te entrega la infraestructura
 cp .env.example /home/ubuntu/turnos.env
 nano /home/ubuntu/turnos.env
 
-# 3. Verificar que nginx y MySQL estén en la misma red
+# 2. Verificar que nginx y MySQL estén en la misma red
 docker network inspect app-net --format '{{range .Containers}}{{.Name}} {{end}}'
 
-# 4. Desplegar
+# 3. Desplegar
 docker compose -p turnos --env-file /home/ubuntu/turnos.env up -d --build
 
-# 5. Generar el certificado
+# 4. Generar el certificado
 certbot certonly --webroot -w ./certbot/www -d turnos.equipo.duckdns.org
 ```
 
-Las **tablas se crean solas** al arrancar el backend. No hay migraciones manuales.
-
-> `db/init.sql` es un **atajo opcional**, no un paso del despliegue. No lo ejecuta
-> Jenkins, ni Docker, ni el backend: lo corre **una sola vez** quien tenga la
-> contraseña de root de MySQL. Si la infraestructura ya te entrega una base y un
-> usuario con permisos, **puedes ignorar esa carpeta** y solo llenar el `.env`.
+> La **base de datos y su usuario los provisiona la infraestructura**, no este repo.
+> El proyecto no crea bases: solo se conecta con `DB_NAME`, `DB_USER` y
+> `DB_PASSWORD`, y crea las **tablas** que necesita. Si la base no existe o las
+> credenciales están mal, el arranque falla de inmediato con un mensaje explícito.
 
 ## 4. Jenkins: 2 pipelines independientes
 

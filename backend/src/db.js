@@ -23,8 +23,16 @@ const pool = mysql.createPool({
 
 /**
  * El contenedor de la DB puede tardar en aceptar conexiones aunque ya exista.
- * En vez de tumbar el arranque, reintenta con espera progresiva.
+ * En vez de tumbar el arranque, reintenta con espera progresiva — pero si el
+ * error es de configuración (base inexistente o credenciales malas), falla al
+ * instante: reintentar 30 veces no lo va a arreglar.
  */
+const FATAL_CODES = new Set([
+  'ER_BAD_DB_ERROR',
+  'ER_ACCESS_DENIED_ERROR',
+  'ER_DBACCESS_DENIED_ERROR',
+]);
+
 export async function waitForDatabase({ attempts = 30, delayMs = 3000 } = {}) {
   for (let i = 1; i <= attempts; i += 1) {
     try {
@@ -35,6 +43,19 @@ export async function waitForDatabase({ attempts = 30, delayMs = 3000 } = {}) {
       return true;
     } catch (err) {
       const code = err?.code || err?.message || 'error desconocido';
+
+      if (FATAL_CODES.has(err?.code)) {
+        console.error(`[db] error de configuración: ${code}`);
+        if (err.code === 'ER_BAD_DB_ERROR') {
+          console.error(
+            `[db] la base "${process.env.DB_NAME}" no existe. La infraestructura debe crearla y otorgar permisos.`,
+          );
+        } else {
+          console.error('[db] credenciales rechazadas: revisar DB_USER y DB_PASSWORD.');
+        }
+        return false;
+      }
+
       console.warn(`[db] intento ${i}/${attempts} falló: ${code}`);
       if (i < attempts) {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
