@@ -1,0 +1,78 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# turnos · stack del proyecto
+#
+# Reglas de oro (no romper, son lo que hace que conviva con 2 proyectos más):
+#   1. NUNCA publicar puertos al host (`ports:`). El único que abre 80/443
+#      es nginx. Aquí solo se usa `expose:` (interno).
+#   2. Los nombres van prefijados (`turnos-*`) para no colisionar.
+#   3. La red es EXTERNA: la crea y la administra la infraestructura.
+#   4. docker compose siempre se invoca con `-p turnos` (ver Jenkinsfile).
+# ─────────────────────────────────────────────────────────────────────────────
+name: turnos
+
+services:
+  backend:
+    image: ${IMAGE_BACKEND:-turnos-backend:v1}
+    container_name: turnos-backend
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      TZ: ${TZ:-America/Mexico_City}
+      DB_HOST: ${DB_HOST:?Falta DB_HOST en el .env}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:?Falta DB_NAME en el .env}
+      DB_USER: ${DB_USER:?Falta DB_USER en el .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en el .env}
+    expose:
+      - "8080"
+    networks:
+      - shared
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    image: ${IMAGE_FRONTEND:-turnos-frontend:v1}
+    container_name: turnos-frontend
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    expose:
+      - "80"
+    networks:
+      - shared
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # Red compartida: nginx (proxy) + MySQL + este stack.
+  # Si la infraestructura aísla la DB en otra red, descomentar `db` abajo
+  # y agregarla a la lista de redes del servicio `backend`.
+  shared:
+    external: true
+    name: ${NET:-app-net}
+  # db:
+  #   external: true
+  #   name: ${DB_NET:-app-net}

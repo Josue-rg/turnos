@@ -1,0 +1,80 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Pipeline: turnos · frontend
+//
+// Job de Jenkins:  turnos-frontend
+//   - Script Path : frontend/Jenkinsfile
+//   - Branch      : */test   (test es la rama de despliegue)
+//   - Trigger     : GitHub hook trigger for GITScm polling (webhook)
+//
+// Despliega SOLO el frontend. El backend no se reinicia (--no-deps).
+// El .env real vive fuera del workspace: /home/ubuntu/turnos.env
+// ─────────────────────────────────────────────────────────────────────────────
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '10', artifactNumToKeepStr: '3'))
+    timeout(time: 20, unit: 'MINUTES')
+  }
+
+  environment {
+    PROJECT  = 'turnos'
+    SERVICE  = 'frontend'
+    ENV_FILE = '/home/ubuntu/turnos.env'
+  }
+
+  stages {
+    stage('Preflight') {
+      steps {
+        echo "Validando infraestructura (red, .env, docker)…"
+        sh 'bash scripts/preflight.sh "$ENV_FILE"'
+      }
+    }
+
+    stage('Install & Build') {
+      steps {
+        dir('frontend') {
+          sh 'npm ci --no-audit --no-fund'
+          // vite build valida imports y sintaxis de todo el árbol:
+          // si compila aquí, el bundle de producción existe.
+          sh 'npm run build'
+        }
+      }
+      post {
+        success {
+          archiveArtifacts artifacts: 'frontend/dist/**', allowEmptyArchive: true, fingerprint: true
+        }
+      }
+    }
+
+    stage('Docker build') {
+      steps {
+        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml build "$SERVICE"'
+      }
+    }
+
+    stage('Deploy') {
+      steps {
+        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml up -d --no-deps "$SERVICE"'
+      }
+    }
+
+    stage('Smoke test') {
+      steps {
+        sh 'bash scripts/smoke.sh frontend'
+      }
+    }
+  }
+
+  post {
+    failure {
+      echo "── logs de turnos-$SERVICE ──"
+      sh 'docker logs --tail 100 "turnos-$SERVICE" 2>&1 || true'
+    }
+    always {
+      sh 'docker image prune -f >/dev/null 2>&1 || true'
+    }
+  }
+}
