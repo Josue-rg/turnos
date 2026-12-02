@@ -1,13 +1,13 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Pipeline: turnos · frontend
+// Pipeline: turnos · service  (backend)
 //
-// Job de Jenkins:  turnos-frontend
-//   - Script Path : frontend/Jenkinsfile
+// Job de Jenkins:  turnos-service
+//   - Script Path : service/Jenkinsfile
 //   - Branch      : */test   (test es la rama de despliegue)
 //   - Trigger     : GitHub hook trigger for GITScm polling (webhook)
+//   - Credencial  : turnos-env  (Secret file con las variables ENV_*)
 //
-// Despliega SOLO el frontend. El backend no se reinicia (--no-deps).
-// El .env real vive fuera del workspace: /home/ubuntu/turnos.env
+// Despliega SOLO el backend. El frontend no se reinicia (--no-deps).
 // ─────────────────────────────────────────────────────────────────────────────
 pipeline {
   agent any
@@ -21,57 +21,54 @@ pipeline {
 
   environment {
     PROJECT  = 'turnos'
-    SERVICE  = 'frontend'
-    ENV_FILE = '/home/ubuntu/turnos.env'
+    SERVICE  = 'service'
+    ENV_FILE = credentials('turnos-env')
+    COMPOSE  = "docker compose -p ${PROJECT} --env-file ${ENV_FILE} -f docker-compose.yml"
   }
 
   stages {
     stage('Preflight') {
       steps {
-        echo "Validando infraestructura (red, .env, docker)…"
+        echo "Validando infraestructura (red, variables, docker)…"
         sh 'bash scripts/preflight.sh "$ENV_FILE"'
       }
     }
 
-    stage('Install & Build') {
+    stage('Verify') {
       steps {
-        dir('frontend') {
+        dir('service') {
+          // Sin framework de test extra: usa el runner nativo de Node.
+          sh 'node --version'
           sh 'npm ci --no-audit --no-fund'
-          // vite build valida imports y sintaxis de todo el árbol:
-          // si compila aquí, el bundle de producción existe.
-          sh 'npm run build'
-        }
-      }
-      post {
-        success {
-          archiveArtifacts artifacts: 'frontend/dist/**', allowEmptyArchive: true, fingerprint: true
+          sh 'npm test'
         }
       }
     }
 
     stage('Docker build') {
       steps {
-        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml build "$SERVICE"'
+        sh "$COMPOSE build $SERVICE"
       }
     }
 
     stage('Deploy') {
       steps {
-        sh 'docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml up -d --no-deps "$SERVICE"'
+        sh "$COMPOSE up -d --no-deps $SERVICE"
       }
     }
 
     stage('Smoke test') {
       steps {
-        sh 'bash scripts/smoke.sh frontend'
+        // Verifica proceso arriba + HTTP /health + conexión real a MySQL.
+        sh 'bash scripts/smoke.sh service'
       }
     }
   }
 
   post {
     failure {
-      echo "── logs de turnos-$SERVICE ──"
-      sh 'docker logs --tail 100 "turnos-$SERVICE" 2>&1 || true'
+      echo "── logs de turnos-service ──"
+      sh 'docker logs --tail 120 turnos-service 2>&1 || true'
     }
     always {
       sh 'docker image prune -f >/dev/null 2>&1 || true'
