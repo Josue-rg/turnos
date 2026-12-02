@@ -7,12 +7,15 @@ import '@fontsource-variable/newsreader';
 import '@fontsource-variable/instrument-sans';
 
 import App from './App.jsx';
+import { AuthProvider } from './auth.jsx';
 import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </BrowserRouter>
   </React.StrictMode>,
 );

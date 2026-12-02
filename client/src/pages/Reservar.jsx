@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, todayISO, timeOf, compactDate, price } from '../api.js';
+import { useAuth } from '../auth.jsx';
 
 const EMPTY = {
   service_id: '',
@@ -22,6 +23,7 @@ function SummaryRow({ label, value }) {
 }
 
 export default function Reservar() {
+  const { user, isStaff } = useAuth();
   const [form, setForm] = useState(EMPTY);
   const [services, setServices] = useState([]);
   const [specialists, setSpecialists] = useState([]);
@@ -32,7 +34,7 @@ export default function Reservar() {
   useEffect(() => {
     (async () => {
       try {
-        const [svc, esp] = await Promise.all([api('/services'), api('/services/specialists')]);
+        const [svc, esp] = await Promise.all([api('/services'), api('/specialists')]);
         setServices(svc);
         setSpecialists(esp);
         setForm((prev) => ({ ...prev, service_id: svc[0]?.id ?? '' }));
@@ -44,6 +46,7 @@ export default function Reservar() {
 
   const selectedService = services.find((s) => String(s.id) === String(form.service_id));
   const selectedSpecialist = specialists.find((s) => String(s.id) === String(form.specialist_id));
+  const showClientFields = isStaff || !user.phone;
 
   function update(field) {
     return (e) => setForm((prev) => ({ ...prev, [field]: e.target.value }));
@@ -60,8 +63,8 @@ export default function Reservar() {
         body: JSON.stringify({
           service_id: Number(form.service_id),
           specialist_id: form.specialist_id ? Number(form.specialist_id) : null,
-          client_name: form.client_name,
-          client_phone: form.client_phone,
+          client_name: isStaff ? form.client_name : user.name,
+          client_phone: form.client_phone || user.phone || '',
           starts_at: `${form.date}T${form.time}`,
           notes: form.notes || null,
         }),
@@ -69,7 +72,7 @@ export default function Reservar() {
       setCreated(appointment);
       setForm((prev) => ({ ...EMPTY, date: prev.date, service_id: prev.service_id }));
     } catch (err) {
-      setError(err.message);
+      setError(err.details ? err.details.map((d) => d.message).join(' · ') : err.message);
     } finally {
       setSaving(false);
     }
@@ -100,8 +103,8 @@ export default function Reservar() {
           </p>
 
           <div className="mt-7 flex flex-col gap-2.5">
-            <Link to="/" className="btn-solid w-full">
-              Ver agenda
+            <Link to={isStaff ? '/' : '/mis-citas'} className="btn-solid w-full">
+              {isStaff ? 'Ver agenda' : 'Ver mis citas'}
             </Link>
             <button type="button" className="btn-line w-full" onClick={() => setCreated(null)}>
               Reservar otra
@@ -133,13 +136,7 @@ export default function Reservar() {
               <label className="lbl" htmlFor="servicio">
                 Servicio
               </label>
-              <select
-                id="servicio"
-                className="field"
-                value={form.service_id}
-                onChange={update('service_id')}
-                required
-              >
+              <select id="servicio" className="field" value={form.service_id} onChange={update('service_id')} required>
                 {services.length === 0 && <option value="">Sin servicios disponibles</option>}
                 {services.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -153,12 +150,7 @@ export default function Reservar() {
               <label className="lbl" htmlFor="especialista">
                 Especialista
               </label>
-              <select
-                id="especialista"
-                className="field"
-                value={form.specialist_id}
-                onChange={update('specialist_id')}
-              >
+              <select id="especialista" className="field" value={form.specialist_id} onChange={update('specialist_id')}>
                 <option value="">Sin preferencia</option>
                 {specialists.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -198,34 +190,62 @@ export default function Reservar() {
               />
             </div>
 
-            <div>
-              <label className="lbl" htmlFor="nombre">
-                Cliente
-              </label>
-              <input
-                id="nombre"
-                className="field"
-                placeholder="María López"
-                value={form.client_name}
-                onChange={update('client_name')}
-                minLength={3}
-                required
-              />
-            </div>
-            <div>
-              <label className="lbl" htmlFor="telefono">
-                Teléfono
-              </label>
-              <input
-                id="telefono"
-                className="field font-mono text-[12px]"
-                placeholder="7711234567"
-                value={form.client_phone}
-                onChange={update('client_phone')}
-                minLength={7}
-                required
-              />
-            </div>
+            {!isStaff && (
+              <div className="sm:col-span-2 border-l-2 border-line pl-4">
+                <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">A nombre de</p>
+                <p className="mt-1 text-[13px] text-ink">
+                  {user.name}
+                  {user.phone ? ` · ${user.phone}` : ''}
+                </p>
+              </div>
+            )}
+
+            {showClientFields && (
+              <>
+                <div>
+                  <label className="lbl" htmlFor="nombre">
+                    {isStaff ? 'Cliente' : 'Teléfono de contacto'}
+                  </label>
+                  {isStaff ? (
+                    <input
+                      id="nombre"
+                      className="field"
+                      placeholder="María López"
+                      value={form.client_name}
+                      onChange={update('client_name')}
+                      minLength={3}
+                      required
+                    />
+                  ) : (
+                    <input
+                      id="nombre"
+                      className="field font-mono text-[12px]"
+                      placeholder="7711234567"
+                      value={form.client_phone}
+                      onChange={update('client_phone')}
+                      minLength={7}
+                      required
+                    />
+                  )}
+                </div>
+                {isStaff && (
+                  <div>
+                    <label className="lbl" htmlFor="telefono">
+                      Teléfono
+                    </label>
+                    <input
+                      id="telefono"
+                      className="field font-mono text-[12px]"
+                      placeholder="7711234567"
+                      value={form.client_phone}
+                      onChange={update('client_phone')}
+                      minLength={7}
+                      required
+                    />
+                  </div>
+                )}
+              </>
+            )}
 
             <div className="sm:col-span-2">
               <label className="lbl" htmlFor="notas">

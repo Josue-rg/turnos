@@ -31,6 +31,9 @@ services:
       DB_NAME: ${ENV_DB_NAME:?Falta ENV_DB_NAME en el archivo de entorno}
       DB_USER: ${ENV_DB_USER:?Falta ENV_DB_USER en el archivo de entorno}
       DB_PASSWORD: ${ENV_DB_PASS:?Falta ENV_DB_PASS en el archivo de entorno}
+      JWT_SECRET: ${ENV_JWT_SECRET:?Falta ENV_JWT_SECRET en el archivo de entorno}
+      ADMIN_EMAIL: ${ENV_ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ENV_ADMIN_PASSWORD:-}
     expose:
       - "8080"
     networks:

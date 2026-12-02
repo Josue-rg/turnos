@@ -1,11 +1,20 @@
 import app from './app.js';
 import pool, { waitForDatabase } from './db.js';
 import { bootstrapSchema } from './bootstrap.js';
+import { assertAuthConfigured } from './lib/auth.js';
 
 const PORT = Number(process.env.PORT || 8080);
 
 async function main() {
   console.log('[boot] iniciando turnos-api');
+
+  try {
+    assertAuthConfigured();
+  } catch (err) {
+    console.error(`[boot] ${err.message}`);
+    console.error('[boot] definir JWT_SECRET en el archivo de entorno (mínimo 24 caracteres).');
+    process.exit(1);
+  }
 
   const connected = await waitForDatabase();
   if (!connected) {
