@@ -1,6 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+
+// Tipografías auto-hospedadas (sin CDN): funcionan offline y en la PWA instalada.
+import '@fontsource-variable/newsreader';
+import '@fontsource-variable/instrument-sans';
+
 import App from './App.jsx';
 import './index.css';
 
