@@ -1,11 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { api, price } from '../api.js';
 
-const currency = new Intl.NumberFormat('es-MX', {
-  style: 'currency',
-  currency: 'MXN',
-  maximumFractionDigits: 0,
-});
+const SPANS = ['sm:col-span-4', 'sm:col-span-2', 'sm:col-span-3', 'sm:col-span-3'];
 
 export default function Servicios() {
   const [services, setServices] = useState([]);
@@ -16,10 +12,7 @@ export default function Servicios() {
   useEffect(() => {
     (async () => {
       try {
-        const [svc, esp] = await Promise.all([
-          api('/services'),
-          api('/services/specialists'),
-        ]);
+        const [svc, esp] = await Promise.all([api('/services'), api('/services/specialists')]);
         setServices(svc);
         setSpecialists(esp);
       } catch (err) {
@@ -31,52 +24,71 @@ export default function Servicios() {
   }, []);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Servicios</h1>
-        <p className="mt-1 text-sm text-slate-500">Catálogo activo y personal disponible.</p>
-      </div>
+    <>
+      <section className="reveal">
+        <p className="eyebrow">Catálogo</p>
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
+          <h1 className="text-[2.6rem] sm:text-[3.4rem]">Servicios</h1>
+          <p className="pb-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
+            {services.length} servicios activos
+          </p>
+        </div>
+      </section>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <p className="mt-6 border-l-2 border-tone-red bg-pale-red px-4 py-2.5 text-[13px] text-tone-red">
           {error}
-        </div>
+        </p>
       )}
 
       {loading ? (
-        <div className="card p-10 text-center text-sm text-slate-400">Cargando…</div>
+        <p className="py-16 text-center font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
+          Cargando catálogo
+        </p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {services.map((s) => (
-            <div key={s.id} className="card flex items-start justify-between gap-4 p-5">
+        <section className="reveal mt-8 grid grid-cols-1 gap-px border border-line bg-line sm:grid-cols-6">
+          {services.map((service, index) => (
+            <article
+              key={service.id}
+              className={`flex flex-col justify-between bg-surface p-6 sm:p-7 ${SPANS[index % SPANS.length]}`}
+            >
               <div>
-                <p className="font-semibold text-slate-900">{s.name}</p>
-                <p className="mt-0.5 text-sm text-slate-500">{s.duration_min} minutos</p>
+                <p className="eyebrow">{String(index + 1).padStart(2, '0')}</p>
+                <h2 className="mt-3 font-serif text-[1.45rem] leading-tight tracking-[-0.02em] text-ink">
+                  {service.name}
+                </h2>
               </div>
-              <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-sm font-semibold text-brand-700">
-                {Number(s.price) === 0 ? 'Sin costo' : currency.format(Number(s.price))}
-              </span>
-            </div>
+              <div className="mt-7 flex items-baseline justify-between gap-4 border-t border-line pt-3">
+                <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                  {service.duration_min} min
+                </span>
+                <span className="font-serif text-[1.1rem] text-ink">{price(service.price)}</span>
+              </div>
+            </article>
           ))}
-        </div>
+        </section>
       )}
 
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">
-          Personal
-        </h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {specialists.map((s) => (
-            <span
-              key={s.id}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700"
-            >
-              {s.name}
-              {s.area && <span className="text-slate-400"> · {s.area}</span>}
-            </span>
-          ))}
+      <section className="reveal mt-12" style={{ animationDelay: '120ms' }}>
+        <div className="flex items-baseline justify-between border-b border-line pb-2.5">
+          <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted">Personal</h2>
+          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#b3b2ad]">
+            {specialists.length} activos
+          </span>
         </div>
-      </div>
-    </div>
+
+        <ul className="divide-y divide-line border-b border-line">
+          {specialists.map((specialist, index) => (
+            <li key={specialist.id} className="flex items-baseline gap-4 py-3.5">
+              <span className="font-mono text-[9px] tracking-[0.12em] text-[#b3b2ad]">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <span className="text-[14px] text-ink">{specialist.name}</span>
+              <span className="ml-auto text-right text-[12px] text-muted">{specialist.area}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
