@@ -1,13 +1,14 @@
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
+import { useAuth } from './auth.jsx';
+import { useOnline } from './lib/online.js';
+import OfflineBanner from './components/OfflineBanner.jsx';
+import InstallButton from './components/InstallButton.jsx';
+import Login from './pages/Login.jsx';
 import Agenda from './pages/Agenda.jsx';
+import MisCitas from './pages/MisCitas.jsx';
 import Reservar from './pages/Reservar.jsx';
 import Servicios from './pages/Servicios.jsx';
-
-const links = [
-  { to: '/', label: 'Agenda', end: true },
-  { to: '/reservar', label: 'Reservar' },
-  { to: '/servicios', label: 'Servicios' },
-];
+import Catalogos from './pages/Catalogos.jsx';
 
 function Mark() {
   return (
@@ -20,20 +21,91 @@ function Mark() {
   );
 }
 
-export default function App() {
+const ROLE_LABEL = {
+  SUPERADMIN: 'SuperAdmin',
+  RECEPCIONISTA: 'Recepción',
+  CLIENTE: 'Cliente',
+};
+
+function Shell({ children }) {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-line bg-canvas/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:gap-6 sm:px-8">
-          <Link to="/" className="flex shrink-0 items-center gap-2.5 text-ink">
+          <div className="flex shrink-0 items-center gap-2.5 text-ink">
             <Mark />
             <span className="font-serif text-[19px] tracking-[-0.02em]">Turnos</span>
             <span className="hidden border-l border-line pl-2.5 font-mono text-[9px] uppercase tracking-[0.2em] text-muted sm:inline">
               Gestor de citas
             </span>
+          </div>
+          {children}
+        </div>
+      </header>
+      <OfflineBanner online={useOnline()} />
+    </div>
+  );
+}
+
+export default function App() {
+  const { user, loading, logout, isStaff, isAdmin } = useAuth();
+
+  if (loading) {
+    return (
+      <Shell>
+        <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted">
+          Cargando
+        </span>
+      </Shell>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen">
+        <header className="border-b border-line">
+          <div className="mx-auto flex max-w-6xl items-center gap-2.5 px-5 py-4 text-ink sm:px-8">
+            <Mark />
+            <span className="font-serif text-[19px] tracking-[-0.02em]">Turnos</span>
+            <span className="hidden border-l border-line pl-2.5 font-mono text-[9px] uppercase tracking-[0.2em] text-muted sm:inline">
+              Gestor de citas
+            </span>
+          </div>
+        </header>
+        <OfflineBanner online={useOnline()} />
+        <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
+          <Login />
+        </main>
+      </div>
+    );
+  }
+
+  const links = isStaff
+    ? [
+        { to: '/', label: 'Agenda', end: true },
+        { to: '/reservar', label: 'Reservar' },
+        { to: '/servicios', label: 'Servicios' },
+        ...(isAdmin ? [{ to: '/catalogos', label: 'Catálogos' }] : []),
+      ]
+    : [
+        { to: '/mis-citas', label: 'Mis citas' },
+        { to: '/reservar', label: 'Reservar' },
+        { to: '/servicios', label: 'Servicios' },
+      ];
+
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-20 border-b border-line bg-canvas/85 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-4 sm:px-8">
+          <Link to={isStaff ? '/' : '/mis-citas'} className="flex shrink-0 items-center gap-2.5 text-ink">
+            <Mark />
+            <span className="font-serif text-[19px] tracking-[-0.02em]">Turnos</span>
+            <span className="hidden border-l border-line pl-2.5 font-mono text-[9px] uppercase tracking-[0.2em] text-muted lg:inline">
+              Gestor de citas
+            </span>
           </Link>
 
-          <nav className="flex items-center gap-4 sm:gap-8">
+          <nav className="order-3 flex w-full items-center gap-4 border-t border-line pt-3 sm:gap-6 lg:order-none lg:w-auto lg:border-0 lg:pt-0">
             {links.map((link) => (
               <NavLink key={link.to} to={link.to} end={link.end}>
                 {({ isActive }) => (
@@ -51,14 +123,31 @@ export default function App() {
               </NavLink>
             ))}
           </nav>
+
+          <div className="flex items-center gap-3 sm:gap-4">
+            <div className="text-right leading-tight">
+              <p className="max-w-[110px] truncate text-[12px] text-ink">{user.name}</p>
+              <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                {ROLE_LABEL[user.role] ?? user.role}
+              </p>
+            </div>
+            <InstallButton />
+            <button type="button" onClick={logout} className="btn-quiet border-l border-line pl-3.5">
+              Salir
+            </button>
+          </div>
         </div>
       </header>
 
+      <OfflineBanner online={useOnline()} />
+
       <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <Routes>
-          <Route path="/" element={<Agenda />} />
+          <Route path="/" element={isStaff ? <Agenda /> : <Navigate to="/mis-citas" replace />} />
+          <Route path="/mis-citas" element={<MisCitas />} />
           <Route path="/reservar" element={<Reservar />} />
           <Route path="/servicios" element={<Servicios />} />
+          <Route path="/catalogos" element={isAdmin ? <Catalogos /> : <Navigate to="/" replace />} />
           <Route
             path="*"
             element={
@@ -68,8 +157,8 @@ export default function App() {
                 <p className="mt-2 text-sm text-muted">
                   La ruta existe en el navegador pero no en la aplicación.
                 </p>
-                <Link to="/" className="btn-line mt-6">
-                  Volver a la agenda
+                <Link to={isStaff ? '/' : '/mis-citas'} className="btn-line mt-6">
+                  Volver
                 </Link>
               </div>
             }

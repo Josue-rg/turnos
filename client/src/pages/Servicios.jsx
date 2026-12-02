@@ -12,7 +12,7 @@ export default function Servicios() {
   useEffect(() => {
     (async () => {
       try {
-        const [svc, esp] = await Promise.all([api('/services'), api('/services/specialists')]);
+        const [svc, esp] = await Promise.all([api('/services'), api('/specialists')]);
         setServices(svc);
         setSpecialists(esp);
       } catch (err) {

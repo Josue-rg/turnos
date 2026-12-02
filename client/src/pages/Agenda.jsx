@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, todayISO, timeOf, longDate } from '../api.js';
+import { cacheGet, cacheSet } from '../lib/cache.js';
+import { useOnline } from '../lib/online.js';
 
 const STATUS = {
   PENDIENTE: { cls: 'bg-pale-yellow text-tone-yellow', label: 'Pendiente' },
@@ -31,23 +33,35 @@ function CrossIcon() {
 }
 
 export default function Agenda() {
+  const online = useOnline();
   const [date, setDate] = useState(todayISO());
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(null);
+  const [reschedule, setReschedule] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setItems(await api(`/appointments?date=${date}`));
+      const rows = await api(`/appointments?date=${date}`);
+      setItems(rows);
+      setStale(false);
+      cacheSet(`agenda:${date}`, rows);
     } catch (err) {
-      setError(err.message);
+      const cached = cacheGet(`agenda:${date}`);
+      if (!online && cached) {
+        setItems(cached);
+        setStale(true);
+      } else {
+        setError(err.message);
+      }
     } finally {
       setLoading(false);
     }
-  }, [date]);
+  }, [date, online]);
 
   useEffect(() => {
     load();
@@ -61,6 +75,23 @@ export default function Agenda() {
         body: JSON.stringify({ status }),
       });
       setItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveReschedule() {
+    if (!reschedule) return;
+    setBusy(reschedule.id);
+    try {
+      const updated = await api(`/appointments/${reschedule.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ starts_at: reschedule.value }),
+      });
+      setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setReschedule(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -118,6 +149,12 @@ export default function Agenda() {
           </Link>
         </div>
 
+        {stale && (
+          <p className="mt-4 border-l-2 border-tone-yellow bg-pale-yellow px-4 py-2.5 font-mono text-[9px] uppercase tracking-[0.14em] text-tone-yellow">
+            Datos guardados · sin conexión
+          </p>
+        )}
+
         {error && (
           <p className="mt-4 border-l-2 border-tone-red bg-pale-red px-4 py-2.5 text-[13px] text-tone-red">
             {error}
@@ -143,7 +180,7 @@ export default function Agenda() {
             {items.map((item, index) => (
               <li
                 key={item.id}
-                className="reveal grid grid-cols-[62px_1fr] items-start gap-x-4 gap-y-3 border-b border-line py-5 sm:grid-cols-[88px_1fr_132px_auto] sm:items-center sm:gap-x-6"
+                className="reveal grid grid-cols-[62px_1fr] items-start gap-x-4 gap-y-3 border-b border-line py-5 sm:grid-cols-[88px_1fr_128px_auto] sm:items-center sm:gap-x-6"
                 style={{ animationDelay: `${180 + index * 45}ms` }}
               >
                 <div>
@@ -170,28 +207,67 @@ export default function Agenda() {
                   <Tag status={item.status} />
                 </div>
 
-                <div className="col-span-2 flex items-center gap-5 sm:col-span-1 sm:justify-end">
-                  {item.status !== 'CONFIRMADA' && item.status !== 'ATENDIDA' && (
-                    <button
-                      type="button"
-                      className="btn-quiet text-ink hover:opacity-60"
-                      disabled={busy === item.id}
-                      onClick={() => changeStatus(item.id, 'CONFIRMADA')}
-                    >
-                      <CheckIcon />
-                      Confirmar
-                    </button>
-                  )}
-                  {item.status !== 'CANCELADA' && (
-                    <button
-                      type="button"
-                      className="btn-quiet hover:text-tone-red"
-                      disabled={busy === item.id}
-                      onClick={() => changeStatus(item.id, 'CANCELADA')}
-                    >
-                      <CrossIcon />
-                      Cancelar
-                    </button>
+                <div className="col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-1 sm:justify-end">
+                  {reschedule?.id === item.id ? (
+                    <>
+                      <input
+                        type="datetime-local"
+                        className="field w-[190px] py-1.5 font-mono text-[11px]"
+                        value={reschedule.value}
+                        onChange={(e) => setReschedule({ ...reschedule, value: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="btn-quiet text-ink hover:opacity-60"
+                        disabled={busy === item.id}
+                        onClick={saveReschedule}
+                      >
+                        Guardar
+                      </button>
+                      <button type="button" className="btn-quiet" onClick={() => setReschedule(null)}>
+                        Descartar
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {item.status !== 'CONFIRMADA' && item.status !== 'ATENDIDA' && (
+                        <button
+                          type="button"
+                          className="btn-quiet text-ink hover:opacity-60"
+                          disabled={busy === item.id}
+                          onClick={() => changeStatus(item.id, 'CONFIRMADA')}
+                        >
+                          <CheckIcon />
+                          Confirmar
+                        </button>
+                      )}
+                      {item.status !== 'CANCELADA' && (
+                        <button
+                          type="button"
+                          className="btn-quiet"
+                          disabled={busy === item.id}
+                          onClick={() =>
+                            setReschedule({
+                              id: item.id,
+                              value: String(item.starts_at).slice(0, 16).replace(' ', 'T'),
+                            })
+                          }
+                        >
+                          Reagendar
+                        </button>
+                      )}
+                      {item.status !== 'CANCELADA' && (
+                        <button
+                          type="button"
+                          className="btn-quiet hover:text-tone-red"
+                          disabled={busy === item.id}
+                          onClick={() => changeStatus(item.id, 'CANCELADA')}
+                        >
+                          <CrossIcon />
+                          Cancelar
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </li>

@@ -6,6 +6,7 @@ const BASE = import.meta.env.VITE_API_URL || '/api';
  */
 export async function api(path, options = {}) {
   const res = await fetch(`${BASE}${path}`, {
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
   });
@@ -19,8 +20,14 @@ export async function api(path, options = {}) {
   }
 
   if (!res.ok) {
-    const message = data?.error || `Error ${res.status}`;
-    throw new Error(message);
+    // Sesión expirada: el AuthProvider escucha este evento y manda al login.
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('turnos:auth-expired'));
+    }
+    const error = new Error(data?.error || `Error ${res.status}`);
+    error.status = res.status;
+    error.details = data?.details ?? null;
+    throw error;
   }
   return data;
 }

@@ -1,14 +1,28 @@
 import pool from './db.js';
+import { hashPassword } from './lib/auth.js';
 
 /**
  * Esquema del proyecto.
  *
- * Se ejecuta en CADA arranque y es idempotente (IF NOT EXISTS), así que:
- *   - la infraestructura solo crea la base y el usuario (db/init.sql);
+ * Se ejecuta en CADA arranque y es idempotente, así que:
+ *   - la infraestructura solo crea la base y el usuario;
  *   - el proyecto se encarga de sus tablas solo;
  *   - no hay migraciones manuales ni pasos ocultos en el despliegue.
  */
 const DDL = [
+  `CREATE TABLE IF NOT EXISTS users (
+     id            INT AUTO_INCREMENT PRIMARY KEY,
+     name          VARCHAR(120) NOT NULL,
+     email         VARCHAR(160) NOT NULL,
+     password_hash VARCHAR(255) NOT NULL,
+     role          ENUM('SUPERADMIN','RECEPCIONISTA','CLIENTE') NOT NULL DEFAULT 'CLIENTE',
+     phone         VARCHAR(30)  NULL,
+     active        TINYINT(1)   NOT NULL DEFAULT 1,
+     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     UNIQUE KEY uq_users_email (email),
+     KEY idx_users_role (role)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS services (
      id            INT AUTO_INCREMENT PRIMARY KEY,
      name          VARCHAR(120)  NOT NULL,
@@ -30,6 +44,7 @@ const DDL = [
      id            INT AUTO_INCREMENT PRIMARY KEY,
      service_id    INT          NOT NULL,
      specialist_id INT          NULL,
+     client_id     INT          NULL,
      client_name   VARCHAR(120) NOT NULL,
      client_phone  VARCHAR(30)  NOT NULL,
      starts_at     DATETIME     NOT NULL,
@@ -42,9 +57,12 @@ const DDL = [
        FOREIGN KEY (service_id) REFERENCES services(id),
      CONSTRAINT fk_appt_specialist
        FOREIGN KEY (specialist_id) REFERENCES specialists(id),
+     CONSTRAINT fk_appt_client
+       FOREIGN KEY (client_id) REFERENCES users(id),
      UNIQUE KEY uq_specialist_slot (specialist_id, starts_at),
      KEY idx_starts_at (starts_at),
-     KEY idx_status (status)
+     KEY idx_status (status),
+     KEY idx_client (client_id)
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
@@ -61,19 +79,62 @@ const SEED_SPECIALISTS = [
   ['Barbero Luis', 'Barbería'],
 ];
 
+/**
+ * MySQL 8 no soporta "ADD COLUMN IF NOT EXISTS". Para que el arranque sea
+ * idempotente incluso con una tabla creada por una versión anterior, se
+ * consulta information_schema antes de alterar.
+ */
+async function ensureColumn(table, column, definition) {
+  const [rows] = await pool.query(
+    `SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1`,
+    [table, column],
+  );
+  if (rows.length === 0) {
+    await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    console.log(`[db] columna añadida: ${table}.${column}`);
+  }
+}
+
+async function seedSuperAdmin() {
+  const email = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+  const password = process.env.ADMIN_PASSWORD || '';
+
+  const [[{ total }]] = await pool.query(
+    "SELECT COUNT(*) AS total FROM users WHERE role = 'SUPERADMIN'",
+  );
+  if (total > 0) return;
+
+  if (!email || !password) {
+    console.warn(
+      '[db] no hay SuperAdmin y faltan ADMIN_EMAIL / ADMIN_PASSWORD en el entorno: ' +
+        'nadie podrá iniciar sesión hasta que se configuren.',
+    );
+    return;
+  }
+  if (password.length < 8) {
+    console.warn('[db] ADMIN_PASSWORD debe tener al menos 8 caracteres. No se creó el SuperAdmin.');
+    return;
+  }
+
+  await pool.query(
+    'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+    ['Administrador', email, await hashPassword(password), 'SUPERADMIN'],
+  );
+  console.log(`[db] SuperAdmin creado: ${email}`);
+}
+
 export async function bootstrapSchema() {
   for (const statement of DDL) {
     await pool.query(statement);
   }
 
-  const [[{ total: serviceCount }]] = await pool.query(
-    'SELECT COUNT(*) AS total FROM services',
-  );
+  // Compatibilidad con tablas creadas antes del módulo de seguridad.
+  await ensureColumn('appointments', 'client_id', 'INT NULL');
+
+  const [[{ total: serviceCount }]] = await pool.query('SELECT COUNT(*) AS total FROM services');
   if (serviceCount === 0) {
-    await pool.query(
-      'INSERT INTO services (name, duration_min, price) VALUES ?',
-      [SEED_SERVICES],
-    );
+    await pool.query('INSERT INTO services (name, duration_min, price) VALUES ?', [SEED_SERVICES]);
     console.log(`[db] ${SEED_SERVICES.length} servicios de ejemplo insertados`);
   }
 
@@ -81,12 +142,10 @@ export async function bootstrapSchema() {
     'SELECT COUNT(*) AS total FROM specialists',
   );
   if (specialistCount === 0) {
-    await pool.query(
-      'INSERT INTO specialists (name, area) VALUES ?',
-      [SEED_SPECIALISTS],
-    );
+    await pool.query('INSERT INTO specialists (name, area) VALUES ?', [SEED_SPECIALISTS]);
     console.log(`[db] ${SEED_SPECIALISTS.length} especialistas de ejemplo insertados`);
   }
 
+  await seedSuperAdmin();
   console.log('[db] esquema verificado');
 }
