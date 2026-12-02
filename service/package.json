@@ -1,5 +1,5 @@
 {
-  "name": "turnos-backend",
+  "name": "turnos-service",
   "version": "1.0.0",
   "private": true,
   "type": "module",

@@ -9,8 +9,8 @@ npm-debug.log*
 *.log
 
 # Build
-frontend/dist/
-frontend/.vite/
+client/dist/
+client/.vite/
 coverage/
 
 # Sistema

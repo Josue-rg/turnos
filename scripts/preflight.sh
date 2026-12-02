@@ -6,7 +6,7 @@
 # proyecto: falta una variable, no existe la red o Docker no está disponible.
 # El mensaje de error dice exactamente de quién es la responsabilidad.
 #
-# Uso:  bash scripts/preflight.sh  [ruta/al/.env]
+# Uso:  bash scripts/preflight.sh  /ruta/al/archivo-de-entorno
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 
@@ -29,48 +29,50 @@ else
   fi
 fi
 
-# 2) Archivo de entorno
+# 2) Archivo de entorno (en Jenkins llega como credencial Secret file)
 if [ -f "$ENV_FILE" ]; then
-  ok "archivo de entorno: $ENV_FILE"
+  ok "archivo de entorno recibido"
   # shellcheck disable=SC1090
   set -a; . "$ENV_FILE"; set +a
 else
-  bad "no existe el archivo de entorno '$ENV_FILE'."
-  echo "         Crealo una vez en el servidor:  cp .env.example $ENV_FILE"
+  bad "no se recibió el archivo de entorno (ruta: '$ENV_FILE')."
+  echo "         En Jenkins debe existir la credencial Secret file con ID 'turnos-env'."
 fi
 
 # 3) Variables obligatorias
-for v in NET DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD; do
+for v in ENV_NET ENV_DB_HOST ENV_DB_PORT ENV_DB_NAME ENV_DB_USER ENV_DB_PASS; do
   if [ -n "${!v:-}" ]; then
     case "$v" in
-      DB_PASSWORD) ok "$v definida" ;;
+      ENV_DB_PASS) ok "$v definida" ;;
       *)           ok "$v = ${!v}" ;;
     esac
   else
-    bad "$v está vacía o no existe en $ENV_FILE"
+    bad "$v está vacía o no existe en el archivo de entorno"
   fi
 done
 
 # 4) La red externa debe existir
-if [ -n "${NET:-}" ]; then
-  if docker network inspect "$NET" >/dev/null 2>&1; then
-    ok "red externa '$NET' existe"
+if [ -n "${ENV_NET:-}" ]; then
+  if docker network inspect "$ENV_NET" >/dev/null 2>&1; then
+    ok "red externa '$ENV_NET' existe"
   else
-    bad "la red externa '$NET' no existe."
-    echo "         La infraestructura debe crearla:  docker network create $NET"
+    bad "la red externa '$ENV_NET' no existe."
+    echo "         La infraestructura debe crearla:  docker network create $ENV_NET"
   fi
 fi
 
-# 5) Aviso si hay contenedores ajenos publicando 80/443 (eso es correcto:
-#    el proxy es el dueño de esos puertos). Solo se informa.
-if [ -n "${NET:-}" ] && docker network inspect "$NET" >/dev/null 2>&1; then
-  proxy_owner=$(docker network inspect "$NET" \
-    --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null | tr ' ' '\n' | grep -E '^(nginx|traefik)$' | head -1)
+# 5) Aviso si nginx/traefik no está en la red: los contenedores arrancan,
+#    pero el dominio no resolverá hasta que la infraestructura los conecte.
+if [ -n "${ENV_NET:-}" ] && docker network inspect "$ENV_NET" >/dev/null 2>&1; then
+  proxy_owner=$(docker network inspect "$ENV_NET" \
+    --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null \
+    | tr ' ' '\n' | grep -E '^(nginx|traefik)$' | head -1) || true
   if [ -n "$proxy_owner" ]; then
-    ok "proxy '$proxy_owner' está en la red '$NET' (podrá alcanzar los contenedores)"
+    ok "proxy '$proxy_owner' está en la red '$ENV_NET' (podrá alcanzar los contenedores)"
   else
-    warn "no se detectó nginx/traefik en la red '$NET'. Los contenedores arrancarán,"
-    echo "         pero el dominio no resolverá hasta que la infraestructura los conecte."
+    warn "no se detectó nginx/traefik en la red '$ENV_NET'."
+    echo "         Los contenedores arrancarán, pero el dominio no resolverá hasta"
+    echo "         que la infraestructura conecte el proxy a esa red."
   fi
 fi
 

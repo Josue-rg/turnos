@@ -1,19 +1,46 @@
 # Turnos · Gestor de citas
 
 PWA para reservar y administrar citas en consultorios, laboratorios y servicios
-locales. React + Vite + Tailwind (frontend), Node + Express (backend), MySQL 8.
+locales. React + Vite + Tailwind (`client/`) y Node + Express (`service/`), MySQL 8.
 
 > **Este repo está diseñado para convivir con otros 2 proyectos en una misma
 > EC2, detrás de un reverse proxy.** Cada proyecto se despliega por separado,
-> con su propio dominio, sus propios contenedores y su propia base de datos.
+> con su propio dominio y sus propios contenedores sobre una base de datos
+> provista por la infraestructura.
 
 ---
 
-## 1. Arquitectura del despliegue
+## 1. Estructura
+
+```text
+turnos/
+├── client/            # frontend: React + Vite + Tailwind + PWA
+│   ├── Dockerfile     # build Vite → nginx
+│   ├── nginx.conf     # SPA fallback + /api + caché PWA
+│   ├── Jenkinsfile    # pipeline del frontend
+│   ├── public/        # manifest, service worker, iconos
+│   └── src/
+├── service/           # backend: Node + Express + MySQL
+│   ├── Dockerfile
+│   ├── Jenkinsfile    # pipeline del backend
+│   ├── src/
+│   └── test/
+├── scripts/
+│   ├── preflight.sh   # valida red y variables ANTES de desplegar
+│   └── smoke.sh       # verifica HTTP + conexión real a MySQL
+├── docker-compose.yml
+├── .env.example       # plantilla de la credencial 'turnos-env'
+└── .gitattributes     # eol=lf (evita el "bad interpreter" de Jenkins)
+```
+
+Misma convención que el proyecto anterior: **`client`** es el frontend y
+**`service`** es el backend.
+
+## 2. Arquitectura del despliegue
 
 ```
-DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-frontend :80
-                                                    └► turnos-backend :8080 ──► MySQL
+DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-client :80
+                                                 └► turnos-service :8080 ──► MySQL
 ```
 
 - Un **subdominio por proyecto** (`turnos.mi-equipo.duckdns.org`).
@@ -21,20 +48,22 @@ DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-fro
 - HTTPS se termina en el proxy. Los contenedores hablan HTTP por dentro.
 - **Ningún puerto se publica al host.** El único que abre 80/443 es nginx.
 
-## 2. Contrato con la infraestructura (lo que NO es de este repo)
+## 3. Contrato con la infraestructura
 
-Son **5 datos**. Si están bien, el proyecto funciona; si algo falla, el error
-es de infraestructura y el mensaje lo dice.
+Son **5 datos**, todos en un archivo que se carga en Jenkins como credencial
+`Secret file` con ID **`turnos-env`** (igual que `pmng-env` en el proyecto anterior).
 
-| Dato | Ejemplo | Quién lo provee |
-|---|---|---|
-| Red Docker externa | `app-net` | Infraestructura |
-| Host de MySQL (nombre del contenedor) | `mysql` | Infraestructura |
-| Base de datos + usuario + contraseña | `turnos_db` / `turnos_user` | Infraestructura |
-| Subdominio | `turnos.equipo.duckdns.org` | Infraestructura |
-| Certificado TLS | Let's Encrypt | Infraestructura |
+| Dato | Variable | Ejemplo | Quién lo provee |
+|---|---|---|---|
+| Red Docker externa | `ENV_NET` | `app-net` | Infraestructura |
+| Host de MySQL | `ENV_DB_HOST` | `mysql` | Infraestructura |
+| Base + usuario + contraseña | `ENV_DB_NAME` / `ENV_DB_USER` / `ENV_DB_PASS` | `turnos_db` | Infraestructura |
+| Subdominio | — | `turnos.equipo.duckdns.org` | Infraestructura |
+| Certificado TLS | — | Let's Encrypt | Infraestructura |
 
-Todo se configura en **un solo archivo `.env`** en el servidor (ver `.env.example`).
+> **La base de datos no se crea desde este repo.** Al igual que en el proyecto
+> anterior con `ddl-auto=update`, el backend **sí crea sus tablas** al arrancar,
+> pero la base y el usuario los provisiona quien administra MySQL.
 
 ### Bloque de proxy que la infraestructura debe agregar
 
@@ -48,7 +77,7 @@ server {
 
     # API — SIN barra final en proxy_pass para que /api se preserve.
     location /api/ {
-        proxy_pass http://turnos-backend:8080;
+        proxy_pass http://turnos-service:8080;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
@@ -57,7 +86,7 @@ server {
 
     # Todo lo demás va al frontend.
     location / {
-        proxy_pass http://turnos-frontend:80;
+        proxy_pass http://turnos-client:80;
         proxy_set_header Host              $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
@@ -65,43 +94,44 @@ server {
 ```
 
 > ⚠️ **La barra final en `proxy_pass` es la causa #1 de 404.**
-> `http://turnos-backend:8080;` → preserva `/api/...` (correcto).
-> `http://turnos-backend:8080/;` → borra `/api` y todo da 404.
+> `http://turnos-service:8080;` → preserva `/api/...` (correcto).
+> `http://turnos-service:8080/;` → borra `/api` y todo da 404.
 
 > 💡 Si la infraestructura prefiere mandar **todo** el subdominio al frontend,
-> también funciona: `nginx.conf` del frontend ya reenvía `/api/` al backend.
+> también funciona: `client/nginx.conf` ya reenvía `/api/` al backend.
 
-## 3. Puesta en marcha (responsabilidad de la infraestructura)
+## 4. Puesta en marcha (responsabilidad de la infraestructura)
 
 ```bash
-# 1. Crear el .env con los datos que te entrega la infraestructura
-cp .env.example /home/ubuntu/turnos.env
-nano /home/ubuntu/turnos.env
+# 1. Cargar las variables como credencial Secret file en Jenkins:
+#    ID: turnos-env   (basarse en .env.example)
 
 # 2. Verificar que nginx y MySQL estén en la misma red
 docker network inspect app-net --format '{{range .Containers}}{{.Name}} {{end}}'
 
 # 3. Desplegar
-docker compose -p turnos --env-file /home/ubuntu/turnos.env up -d --build
+docker compose -p turnos --env-file /ruta/turnos-env up -d --build
 
 # 4. Generar el certificado
 certbot certonly --webroot -w ./certbot/www -d turnos.equipo.duckdns.org
 ```
 
-> La **base de datos y su usuario los provisiona la infraestructura**, no este repo.
-> El proyecto no crea bases: solo se conecta con `DB_NAME`, `DB_USER` y
-> `DB_PASSWORD`, y crea las **tablas** que necesita. Si la base no existe o las
-> credenciales están mal, el arranque falla de inmediato con un mensaje explícito.
-
-## 4. Jenkins: 2 pipelines independientes
+## 5. Jenkins: 2 pipelines independientes
 
 | Job | Script Path | Despliega |
 |---|---|---|
-| `turnos-frontend` | `frontend/Jenkinsfile` | solo `turnos-frontend` |
-| `turnos-backend` | `backend/Jenkinsfile` | solo `turnos-backend` |
+| `turnos-client` | `client/Jenkinsfile` | solo `turnos-client` |
+| `turnos-service` | `service/Jenkinsfile` | solo `turnos-service` |
 
-Ambos usan `docker compose -p turnos --env-file /home/ubuntu/turnos.env`, así el
-`.env` **no vive en el workspace** y un checkout limpio no lo borra.
+Cada job necesita su **webhook** en GitHub (Settings → Webhooks) apuntando a
+`http://<jenkins>/github-webhook/`, con el trigger *GitHub hook trigger for
+GITScm polling* activado (igual que en el job anterior).
+
+Cada pipeline hace: **Preflight → Build/Verify → Docker → Deploy → Smoke test**.
+Si algo no responde, el build se pone rojo **antes** de culpar al proyecto.
+
+> A diferencia de un pipeline único, cada job usa `up -d --no-deps`, así un
+> cambio en el frontend no reinicia el backend y viceversa.
 
 ### Ramas (solo `main`, `dev` y `test`)
 
@@ -113,29 +143,19 @@ Ambos usan `docker compose -p turnos --env-file /home/ubuntu/turnos.env`, así e
 
 - Los jobs usan **Branch Specifier `*/test`**. Un push a `dev` no despliega nada.
 - Flujo: `dev` → PR/merge → `test` (se despliega) → al final `test` → `main`.
-- Como los jobs filtran por rama, **no hace falta un webhook distinto por rama**:
-  el mismo webhook notifica, y Jenkins ignora lo que no sea `test`.
+- Como los jobs filtran por rama, **no hace falta un webhook distinto por rama**.
 
-Cada job necesita su **webhook** en GitHub (Settings → Webhooks), apuntando a
-`http://<jenkins>/github-webhook/`, con el trigger *GitHub hook trigger for
-GITScm polling* activado (igual que en el job anterior).
-
-Cada pipeline hace: **Preflight → Build → Docker → Deploy → Smoke test**.
-Si algo no responde, el build se pone rojo **antes** de culpar al proyecto.
-
-## 5. Desarrollo local
+## 6. Desarrollo local
 
 ```bash
 # Backend
-cd backend && npm install && npm run dev     # :8080
+cd service && npm install && npm run dev     # :8080
 
 # Frontend (otra terminal)
-cd frontend && npm install && npm run dev    # :5173, proxy /api → :8080
+cd client && npm install && npm run dev      # :5173, proxy /api → :8080
 ```
 
-Requiere un MySQL local o el remoto (ajustar `DB_*` en el entorno).
-
-## 6. API
+## 7. API
 
 | Método | Ruta | Descripción |
 |---|---|---|
@@ -147,21 +167,22 @@ Requiere un MySQL local o el remoto (ajustar `DB_*` en el entorno).
 | `POST` | `/api/appointments` | reservar |
 | `PATCH` | `/api/appointments/:id/status` | confirmar / cancelar / atender |
 
-## 7. Decisiones que protegen el despliegue
+## 8. Decisiones que protegen el despliegue
 
 | Decisión | Por qué |
 |---|---|
 | Imágenes `turnos-*` y `-p turnos` | No pisa las imágenes de los otros proyectos |
 | Solo `expose:`, nunca `ports:` | Evita choques de puertos en el host |
 | Red `external: true` | La infraestructura manda; el proyecto no crea redes |
-| Bootstrap de tablas en el arranque | Cero pasos manuales, cero migraciones olvidadas |
+| `--no-deps` por servicio | Un deploy del front no tumba el back |
+| Tablas creadas al arrancar | Equivale al `ddl-auto=update` de Spring: cero pasos manuales |
 | `dateStrings: true` en MySQL | Cero bugs de zona horaria en las citas |
 | `/health` consulta la DB | Un contenedor "vivo" pero sin DB se detecta al instante |
 | `try_files … /index.html` | Refrescar `/reservar` no da 404 |
 | `.gitattributes` con `eol=lf` | Un `.sh` con CRLF rompe Jenkins en Linux |
 | Service worker que no cachea `/api/` | Nunca muestra citas viejas |
 
-## 8. Pendientes (siguiente iteración, sin tocar el despliegue)
+## 9. Pendientes (siguiente iteración, sin tocar el despliegue)
 
 - Autenticación y roles (SuperAdmin / Especialista / Cliente).
 - CRUD de catálogos desde la UI.

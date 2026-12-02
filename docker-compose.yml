@@ -1,6 +1,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # turnos · stack del proyecto
 #
+# Misma convención que el proyecto anterior:
+#   client/  -> frontend (nginx)
+#   service/ -> backend  (API)
+#   variables ENV_* en el archivo de entorno -> se inyectan al contenedor
+#
 # Reglas de oro (no romper, son lo que hace que conviva con 2 proyectos más):
 #   1. NUNCA publicar puertos al host (`ports:`). El único que abre 80/443
 #      es nginx. Aquí solo se usa `expose:` (interno).
@@ -11,21 +16,21 @@
 name: turnos
 
 services:
-  backend:
-    image: ${IMAGE_BACKEND:-turnos-backend:v1}
-    container_name: turnos-backend
+  service:
+    image: turnos-service:v1
+    container_name: turnos-service
     build:
-      context: ./backend
+      context: ./service
     restart: unless-stopped
     environment:
       NODE_ENV: production
       PORT: "8080"
-      TZ: ${TZ:-America/Mexico_City}
-      DB_HOST: ${DB_HOST:?Falta DB_HOST en el .env}
-      DB_PORT: ${DB_PORT:-3306}
-      DB_NAME: ${DB_NAME:?Falta DB_NAME en el .env}
-      DB_USER: ${DB_USER:?Falta DB_USER en el .env}
-      DB_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en el .env}
+      TZ: ${ENV_TZ:-America/Mexico_City}
+      DB_HOST: ${ENV_DB_HOST:?Falta ENV_DB_HOST en el archivo de entorno}
+      DB_PORT: ${ENV_DB_PORT:-3306}
+      DB_NAME: ${ENV_DB_NAME:?Falta ENV_DB_NAME en el archivo de entorno}
+      DB_USER: ${ENV_DB_USER:?Falta ENV_DB_USER en el archivo de entorno}
+      DB_PASSWORD: ${ENV_DB_PASS:?Falta ENV_DB_PASS en el archivo de entorno}
     expose:
       - "8080"
     networks:
@@ -42,14 +47,14 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  frontend:
-    image: ${IMAGE_FRONTEND:-turnos-frontend:v1}
-    container_name: turnos-frontend
+  client:
+    image: turnos-client:v1
+    container_name: turnos-client
     build:
-      context: ./frontend
+      context: ./client
     restart: unless-stopped
     depends_on:
-      - backend
+      - service
     expose:
       - "80"
     networks:
@@ -69,10 +74,10 @@ services:
 networks:
   # Red compartida: nginx (proxy) + MySQL + este stack.
   # Si la infraestructura aísla la DB en otra red, descomentar `db` abajo
-  # y agregarla a la lista de redes del servicio `backend`.
+  # y agregarla a la lista de redes del servicio `service`.
   shared:
     external: true
-    name: ${NET:-app-net}
+    name: ${ENV_NET:-app-net}
   # db:
   #   external: true
-  #   name: ${DB_NET:-app-net}
+  #   name: ${ENV_DB_NET:-app-net}
