@@ -29,15 +29,44 @@ pipeline {
   stages {
     stage('Preflight') {
       steps {
-        echo "Validando infraestructura (red, variables, docker)…"
-        sh 'bash scripts/preflight.sh "$ENV_FILE"'
+        sh '''
+          set -u
+          FAIL=0
+          echo "── preflight · turnos ──"
+
+          command -v docker >/dev/null 2>&1 || { echo "[FAIL] docker no está instalado"; FAIL=1; }
+          docker info >/dev/null 2>&1        || { echo "[FAIL] docker no responde (usuario fuera del grupo docker)"; FAIL=1; }
+          docker compose version >/dev/null 2>&1 || { echo "[FAIL] docker compose no disponible"; FAIL=1; }
+
+          if [ ! -f "$ENV_FILE" ]; then
+            echo "[FAIL] no se recibió la credencial Secret file 'turnos-env'"
+            FAIL=1
+          else
+            . "$ENV_FILE"
+            [ -n "${ENV_NET:-}" ]        || { echo "[FAIL] falta ENV_NET"; FAIL=1; }
+            [ -n "${ENV_DB_HOST:-}" ]    || { echo "[FAIL] falta ENV_DB_HOST"; FAIL=1; }
+            [ -n "${ENV_DB_PORT:-}" ]    || { echo "[FAIL] falta ENV_DB_PORT"; FAIL=1; }
+            [ -n "${ENV_DB_NAME:-}" ]    || { echo "[FAIL] falta ENV_DB_NAME"; FAIL=1; }
+            [ -n "${ENV_DB_USER:-}" ]    || { echo "[FAIL] falta ENV_DB_USER"; FAIL=1; }
+            [ -n "${ENV_DB_PASS:-}" ]    || { echo "[FAIL] falta ENV_DB_PASS"; FAIL=1; }
+            [ -n "${ENV_JWT_SECRET:-}" ] || { echo "[FAIL] falta ENV_JWT_SECRET"; FAIL=1; }
+
+            if [ -n "${ENV_NET:-}" ] && ! docker network inspect "$ENV_NET" >/dev/null 2>&1; then
+              echo "[FAIL] la red externa '$ENV_NET' no existe (la crea la infraestructura)"
+              FAIL=1
+            fi
+          fi
+
+          [ "$FAIL" -eq 0 ] || { echo "PREFLIGHT FALLÓ"; exit 1; }
+          echo "PREFLIGHT OK"
+        '''
       }
     }
 
     stage('Verify') {
       steps {
         dir('service') {
-          // Sin framework de test extra: usa el runner nativo de Node.
+          // Sin framework de test extra: runner nativo de Node.
           sh 'node --version'
           sh 'npm ci --no-audit --no-fund'
           sh 'npm test'
@@ -60,7 +89,26 @@ pipeline {
     stage('Smoke test') {
       steps {
         // Verifica proceso arriba + HTTP /health + conexión real a MySQL.
-        sh 'bash scripts/smoke.sh service'
+        sh '''
+          set -u
+          echo "── smoke · turnos-service ──"
+          body=$(docker exec turnos-service wget -qO- http://127.0.0.1:8080/health 2>/dev/null || true)
+
+          if [ -z "$body" ]; then
+            echo "  [FAIL] /health no responde"
+            docker logs --tail 40 turnos-service 2>&1 || true
+            exit 1
+          fi
+          echo "  [OK] /health respondió"
+
+          if echo "$body" | grep -q '"db":"up"'; then
+            echo "  [OK] base de datos conectada"
+          else
+            echo "  [FAIL] el backend vive pero NO llega a la DB: $body"
+            echo "         revisar ENV_DB_HOST / ENV_NET / credenciales de 'turnos-env'"
+            exit 1
+          fi
+        '''
       }
     }
   }

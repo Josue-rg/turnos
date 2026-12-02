@@ -29,8 +29,39 @@ pipeline {
   stages {
     stage('Preflight') {
       steps {
-        echo "Validando infraestructura (red, variables, docker)…"
-        sh 'bash scripts/preflight.sh "$ENV_FILE"'
+        // Valida infraestructura ANTES de construir. Si algo falta, el error
+        // dice exactamente qué y de quién es la responsabilidad.
+        sh '''
+          set -u
+          FAIL=0
+          echo "── preflight · turnos ──"
+
+          command -v docker >/dev/null 2>&1 || { echo "[FAIL] docker no está instalado"; FAIL=1; }
+          docker info >/dev/null 2>&1        || { echo "[FAIL] docker no responde (usuario fuera del grupo docker)"; FAIL=1; }
+          docker compose version >/dev/null 2>&1 || { echo "[FAIL] docker compose no disponible"; FAIL=1; }
+
+          if [ ! -f "$ENV_FILE" ]; then
+            echo "[FAIL] no se recibió la credencial Secret file 'turnos-env'"
+            FAIL=1
+          else
+            . "$ENV_FILE"
+            [ -n "${ENV_NET:-}" ]        || { echo "[FAIL] falta ENV_NET"; FAIL=1; }
+            [ -n "${ENV_DB_HOST:-}" ]    || { echo "[FAIL] falta ENV_DB_HOST"; FAIL=1; }
+            [ -n "${ENV_DB_PORT:-}" ]    || { echo "[FAIL] falta ENV_DB_PORT"; FAIL=1; }
+            [ -n "${ENV_DB_NAME:-}" ]    || { echo "[FAIL] falta ENV_DB_NAME"; FAIL=1; }
+            [ -n "${ENV_DB_USER:-}" ]    || { echo "[FAIL] falta ENV_DB_USER"; FAIL=1; }
+            [ -n "${ENV_DB_PASS:-}" ]    || { echo "[FAIL] falta ENV_DB_PASS"; FAIL=1; }
+            [ -n "${ENV_JWT_SECRET:-}" ] || { echo "[FAIL] falta ENV_JWT_SECRET"; FAIL=1; }
+
+            if [ -n "${ENV_NET:-}" ] && ! docker network inspect "$ENV_NET" >/dev/null 2>&1; then
+              echo "[FAIL] la red externa '$ENV_NET' no existe (la crea la infraestructura)"
+              FAIL=1
+            fi
+          fi
+
+          [ "$FAIL" -eq 0 ] || { echo "PREFLIGHT FALLÓ"; exit 1; }
+          echo "PREFLIGHT OK"
+        '''
       }
     }
 
@@ -64,7 +95,17 @@ pipeline {
 
     stage('Smoke test') {
       steps {
-        sh 'bash scripts/smoke.sh client'
+        sh '''
+          set -u
+          echo "── smoke · turnos-client ──"
+          if docker exec turnos-client wget -qO- http://127.0.0.1/ 2>/dev/null | grep -qi '<div id="root">'; then
+            echo "  [OK] nginx sirve la SPA"
+          else
+            echo "  [FAIL] nginx no sirve index.html"
+            docker logs --tail 40 turnos-client 2>&1 || true
+            exit 1
+          fi
+        '''
       }
     }
   }

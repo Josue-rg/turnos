@@ -26,11 +26,6 @@ turnos/
 │   ├── Jenkinsfile         # pipeline del backend
 │   ├── src/
 │   └── test/
-├── scripts/
-│   ├── preflight.sh        # valida red y variables ANTES de desplegar
-│   └── smoke.sh            # verifica HTTP + conexión real a MySQL
-├── docs/
-│   └── CRITERIOS.md        # mapeo requisito por requisito de la rúbrica
 ├── docker-compose.yml
 ├── .env.example            # plantilla de la credencial 'turnos-env'
 └── .gitattributes          # eol=lf (evita el "bad interpreter" de Jenkins)
@@ -234,4 +229,5 @@ DB_HOST=127.0.0.1 DB_NAME=turnos_db DB_USER=turnos_user DB_PASSWORD=...
 - Reportes de ocupación por especialista.
 - Recuperación de contraseña por correo.
 
-El estado frente a la rúbrica está en **[`docs/CRITERIOS.md`](docs/CRITERIOS.md)**.
+La validación de infraestructura y el smoke test viven **dentro de cada
+`Jenkinsfile`** (stages `Preflight` y `Smoke test`), sin scripts externos.
