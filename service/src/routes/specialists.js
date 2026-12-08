@@ -50,16 +50,18 @@ router.post('/', requireRole('SUPERADMIN'), async (req, res, next) => {
     const { name, area = null, branch_id: branchId = null } = req.body ?? {};
     const details = [];
     if (!isName(name)) details.push({ field: 'name', message: 'Nombre de 3 a 120 caracteres' });
-    if (area !== null && String(area).length > 120) {
-      details.push({ field: 'area', message: 'Área máxima de 120 caracteres' });
+    if (!isName(area)) details.push({ field: 'area', message: 'Área de 3 a 120 caracteres' });
+    if (!branchId) {
+      details.push({ field: 'branch_id', message: 'Selecciona una sucursal' });
+    } else {
+      const branchError = await branchProblem(branchId);
+      if (branchError) details.push({ field: 'branch_id', message: branchError });
     }
-    const branchError = await branchProblem(branchId);
-    if (branchError) details.push({ field: 'branch_id', message: branchError });
     if (details.length) return badRequest(res, details);
 
     const [result] = await pool.query(
       'INSERT INTO specialists (name, area, branch_id) VALUES (?, ?, ?)',
-      [name.trim(), area ? String(area).trim() : null, branchId ? Number(branchId) : null],
+      [name.trim(), String(area).trim(), Number(branchId)],
     );
     const [rows] = await pool.query(`${SELECT} WHERE s.id = ?`, [result.insertId]);
     res.status(201).json(rows[0]);
@@ -75,19 +77,21 @@ router.put('/:id', requireRole('SUPERADMIN'), async (req, res, next) => {
     const { name, area = null, branch_id: branchId = null, active } = req.body ?? {};
     const details = [];
     if (!isName(name)) details.push({ field: 'name', message: 'Nombre de 3 a 120 caracteres' });
-    if (area !== null && String(area).length > 120) {
-      details.push({ field: 'area', message: 'Área máxima de 120 caracteres' });
+    if (!isName(area)) details.push({ field: 'area', message: 'Área de 3 a 120 caracteres' });
+    if (!branchId) {
+      details.push({ field: 'branch_id', message: 'Selecciona una sucursal' });
+    } else {
+      const branchError = await branchProblem(branchId);
+      if (branchError) details.push({ field: 'branch_id', message: branchError });
     }
-    const branchError = await branchProblem(branchId);
-    if (branchError) details.push({ field: 'branch_id', message: branchError });
     if (details.length) return badRequest(res, details);
 
     const [result] = await pool.query(
       'UPDATE specialists SET name = ?, area = ?, branch_id = ?, active = ? WHERE id = ?',
       [
         name.trim(),
-        area ? String(area).trim() : null,
-        branchId ? Number(branchId) : null,
+        String(area).trim(),
+        Number(branchId),
         active === false ? 0 : 1,
         req.params.id,
       ],

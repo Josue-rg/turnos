@@ -16,6 +16,15 @@ function Tag({ status }) {
   return <span className={`tag ${style.cls}`}>{style.label}</span>;
 }
 
+/** "ahora" en formato local que acepta <input type="datetime-local">. */
+function nowLocalInput() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
+    d.getMinutes(),
+  )}`;
+}
+
 function CheckIcon() {
   return (
     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -41,6 +50,7 @@ export default function Agenda() {
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(null);
   const [reschedule, setReschedule] = useState(null);
+  const minDateTime = nowLocalInput();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -210,25 +220,32 @@ export default function Agenda() {
 
                 <div className="col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-1 sm:justify-end">
                   {reschedule?.id === item.id ? (
-                    <>
+                    <form
+                      className="flex w-full flex-wrap items-center gap-x-5 gap-y-2 sm:justify-end"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        saveReschedule();
+                      }}
+                    >
                       <input
                         type="datetime-local"
                         className="field w-[190px] py-1.5 font-mono text-[11px]"
                         value={reschedule.value}
                         onChange={(e) => setReschedule({ ...reschedule, value: e.target.value })}
+                        min={minDateTime}
+                        required
                       />
                       <button
-                        type="button"
+                        type="submit"
                         className="btn-quiet text-ink hover:opacity-60"
                         disabled={busy === item.id}
-                        onClick={saveReschedule}
                       >
                         Guardar
                       </button>
                       <button type="button" className="btn-quiet" onClick={() => setReschedule(null)}>
                         Descartar
                       </button>
-                    </>
+                    </form>
                   ) : (
                     <>
                       {item.status === 'PENDIENTE' && (

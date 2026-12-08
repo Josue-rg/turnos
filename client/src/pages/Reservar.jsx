@@ -328,6 +328,7 @@ export default function Reservar() {
                       value={form.client_name}
                       onChange={update('client_name')}
                       minLength={3}
+                      maxLength={120}
                       required
                     />
                   ) : (
@@ -338,6 +339,9 @@ export default function Reservar() {
                       value={form.client_phone}
                       onChange={update('client_phone')}
                       minLength={7}
+                      maxLength={20}
+                      inputMode="tel"
+                      pattern="[0-9+()\s\-]{7,20}"
                       required
                     />
                   )}
@@ -354,6 +358,9 @@ export default function Reservar() {
                       value={form.client_phone}
                       onChange={update('client_phone')}
                       minLength={7}
+                      maxLength={20}
+                      inputMode="tel"
+                      pattern="[0-9+()\s\-]{7,20}"
                       required
                     />
                   </div>
