@@ -1,40 +1,77 @@
 # Turnos · Gestor de citas
 
 PWA para reservar y administrar citas en consultorios, laboratorios y servicios
-locales. React + Vite + Tailwind (frontend), Node + Express (backend), MySQL 8.
+locales (veterinarias, barberías, asesorías, clínicas dentales).
 
-> **Este repo está diseñado para convivir con otros 2 proyectos en una misma
-> EC2, detrás de un reverse proxy.** Cada proyecto se despliega por separado,
-> con su propio dominio, sus propios contenedores y su propia base de datos.
+React + Vite + Tailwind (`client/`) y Node + Express (`service/`) sobre MySQL 8.
+
+> **Diseñado para convivir con otros 2 proyectos en una misma EC2**, detrás de un
+> reverse proxy. Cada proyecto se despliega por separado, con su propio dominio
+> y sus propios contenedores, sobre una base de datos provista por la infraestructura.
 
 ---
 
-## 1. Arquitectura del despliegue
+## 1. Estructura
+
+```text
+turnos/
+├── client/                 # frontend: React + Vite + Tailwind + PWA
+│   ├── Dockerfile          # build Vite → nginx
+│   ├── nginx.conf          # SPA fallback + /api + caché
+│   ├── Jenkinsfile         # pipeline del frontend
+│   ├── public/             # manifest, service worker, iconos
+│   └── src/
+├── service/                # backend: Node + Express + MySQL
+│   ├── Dockerfile
+│   ├── Jenkinsfile         # pipeline del backend
+│   ├── src/
+│   └── test/
+├── docker-compose.yml
+├── .env.example            # plantilla de la credencial 'turnos-env'
+└── .gitattributes          # eol=lf (evita el "bad interpreter" de Jenkins)
+```
+
+Misma convención que el proyecto anterior: **`client`** es el frontend y
+**`service`** es el backend.
+
+## 2. Arquitectura del despliegue
 
 ```
-DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-frontend :80
-                                                    └► turnos-backend :8080 ──► MySQL
+DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-client :80
+                                                 └► turnos-service :8080 ──► MySQL
 ```
 
 - Un **subdominio por proyecto** (`turnos.mi-equipo.duckdns.org`).
-- El proxy discrimina por `server_name` (no por ruta) y separa `/api/`.
+- El proxy discrimina por `server_name` y separa `/api/`.
 - HTTPS se termina en el proxy. Los contenedores hablan HTTP por dentro.
 - **Ningún puerto se publica al host.** El único que abre 80/443 es nginx.
 
-## 2. Contrato con la infraestructura (lo que NO es de este repo)
+## 3. Contrato con la infraestructura
 
-Son **5 datos**. Si están bien, el proyecto funciona; si algo falla, el error
-es de infraestructura y el mensaje lo dice.
+Todo vive en un archivo que se carga en Jenkins como credencial **Secret file**
+con ID **`turnos-env`** (mismo patrón que `pmng-env`).
 
-| Dato | Ejemplo | Quién lo provee |
+**Infraestructura:**
+
+| Dato | Variable | Ejemplo |
 |---|---|---|
-| Red Docker externa | `app-net` | Infraestructura |
-| Host de MySQL (nombre del contenedor) | `mysql` | Infraestructura |
-| Base de datos + usuario + contraseña | `turnos_db` / `turnos_user` | Infraestructura |
-| Subdominio | `turnos.equipo.duckdns.org` | Infraestructura |
-| Certificado TLS | Let's Encrypt | Infraestructura |
+| Red Docker externa | `ENV_NET` | `app-net` |
+| Host de MySQL | `ENV_DB_HOST` | `mysql` |
+| Base + usuario + contraseña | `ENV_DB_NAME` / `ENV_DB_USER` / `ENV_DB_PASS` | `turnos_db` |
+| Subdominio | — | `turnos.equipo.duckdns.org` |
+| Certificado TLS | — | Let's Encrypt |
 
-Todo se configura en **un solo archivo `.env`** en el servidor (ver `.env.example`).
+**Aplicación:**
+
+| Dato | Variable | Nota |
+|---|---|---|
+| Secreto de sesión | `ENV_JWT_SECRET` | mínimo 24 caracteres · `openssl rand -base64 48` |
+| SuperAdmin inicial | `ENV_ADMIN_EMAIL` / `ENV_ADMIN_PASSWORD` | solo se usa si aún no existe un SuperAdmin |
+| Zona horaria | `ENV_TZ` | por defecto `America/Mexico_City` |
+
+> **La base de datos no se crea desde este repo.** La base y el usuario los
+> provisiona quien administra MySQL. El backend **sí crea sus tablas** al
+> arrancar (equivalente al `ddl-auto=update` de Spring).
 
 ### Bloque de proxy que la infraestructura debe agregar
 
@@ -48,16 +85,15 @@ server {
 
     # API — SIN barra final en proxy_pass para que /api se preserve.
     location /api/ {
-        proxy_pass http://turnos-backend:8080;
+        proxy_pass http://turnos-service:8080;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # Todo lo demás va al frontend.
     location / {
-        proxy_pass http://turnos-frontend:80;
+        proxy_pass http://turnos-client:80;
         proxy_set_header Host              $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
@@ -65,110 +101,133 @@ server {
 ```
 
 > ⚠️ **La barra final en `proxy_pass` es la causa #1 de 404.**
-> `http://turnos-backend:8080;` → preserva `/api/...` (correcto).
-> `http://turnos-backend:8080/;` → borra `/api` y todo da 404.
+> `http://turnos-service:8080;` → preserva `/api/...` (correcto).
+> `http://turnos-service:8080/;` → borra `/api` y todo da 404.
 
-> 💡 Si la infraestructura prefiere mandar **todo** el subdominio al frontend,
-> también funciona: `nginx.conf` del frontend ya reenvía `/api/` al backend.
+> 💡 `X-Forwarded-Proto` no es opcional: sin esa cabecera la cookie de sesión
+> podría marcarse como insegura y el login fallaría tras el proxy.
 
-## 3. Puesta en marcha (responsabilidad de la infraestructura)
+## 4. Puesta en marcha
 
 ```bash
-# 1. Crear la base y el usuario (una sola vez)
-docker exec -i mysql mysql -uroot -p'<root_pass>' < db/init.sql
-
-# 2. Crear el .env con los datos reales
-cp .env.example /home/ubuntu/turnos.env
-nano /home/ubuntu/turnos.env
-
-# 3. Verificar que nginx y MySQL estén en la misma red
+# 1. Cargar las variables como credencial Secret file en Jenkins (ID: turnos-env)
+# 2. Verificar que nginx y MySQL estén en la misma red
 docker network inspect app-net --format '{{range .Containers}}{{.Name}} {{end}}'
 
-# 4. Desplegar
-docker compose -p turnos --env-file /home/ubuntu/turnos.env up -d --build
+# 3. Desplegar
+docker compose -p turnos --env-file /ruta/turnos-env up -d --build
 
-# 5. Generar el certificado
+# 4. Generar el certificado
 certbot certonly --webroot -w ./certbot/www -d turnos.equipo.duckdns.org
 ```
 
-Las **tablas se crean solas** al arrancar el backend. No hay migraciones manuales.
+Al primer arranque el backend crea el SuperAdmin con `ENV_ADMIN_EMAIL` y
+`ENV_ADMIN_PASSWORD`. Desde ahí, ese usuario crea las demás cuentas en
+**Catálogos → Usuarios**.
 
-> `db/init.sql` es un **atajo opcional**, no un paso del despliegue. No lo ejecuta
-> Jenkins, ni Docker, ni el backend: lo corre **una sola vez** quien tenga la
-> contraseña de root de MySQL. Si la infraestructura ya te entrega una base y un
-> usuario con permisos, **puedes ignorar esa carpeta** y solo llenar el `.env`.
+## 5. Roles y seguridad
 
-## 4. Jenkins: 2 pipelines independientes
+| Rol | Qué puede hacer |
+|---|---|
+| **SuperAdmin** | Todo: agenda, CRUD de servicios, especialistas y usuarios/roles |
+| **Recepción** | Agenda del día, confirmar llegadas, reagendar, cancelar, registrar citas |
+| **Cliente** | Reservar en pocos clics y ver el estado de sus propias citas |
+
+| Mecánica | Implementación |
+|---|---|
+| Contraseñas | `bcrypt`, costo 10 |
+| Sesión | JWT firmado, 8 h, en cookie **httpOnly + SameSite=Lax** (`Secure` tras el proxy) |
+| Permisos | `requireAuth` + `requireRole(...)` por ruta; el rol se relee de la base en cada petición |
+| Aislamiento | un cliente solo ve y cancela **sus** citas: el filtro va en SQL, no en el navegador |
+| Validación | `service/src/lib/validate.js`, respuestas `400` con detalle por campo |
+| Fuerza bruta | 5 intentos por IP+correo cada 15 minutos |
+| Cuentas | desactivar es borrar del acceso, nunca se pierde el historial |
+
+## 6. Jenkins: 2 pipelines independientes
 
 | Job | Script Path | Despliega |
 |---|---|---|
-| `turnos-frontend` | `frontend/Jenkinsfile` | solo `turnos-frontend` |
-| `turnos-backend` | `backend/Jenkinsfile` | solo `turnos-backend` |
+| `turnos-client` | `client/Jenkinsfile` | solo `turnos-client` |
+| `turnos-service` | `service/Jenkinsfile` | solo `turnos-service` |
 
-Ambos usan `docker compose -p turnos --env-file /home/ubuntu/turnos.env`, así el
-`.env` **no vive en el workspace** y un checkout limpio no lo borra.
+Cada pipeline hace **Preflight → Build/Verify → Docker → Deploy → Smoke test** y
+usa `up -d --no-deps`, así un cambio en el frontend no reinicia el backend.
 
-### Ramas (solo `main`, `dev` y `test`)
+Cada job necesita su **webhook** en GitHub (Settings → Webhooks) apuntando a
+`http://<jenkins>/github-webhook/`.
+
+### Ramas
 
 | Rama | Para qué | ¿Despliega? |
 |---|---|---|
-| `dev` | Desarrollo del día a día. Aquí se trabaja. | No |
-| `test` | Integración y despliegue. Jenkins apunta **solo** a esta. | **Sí** |
-| `main` | Entrega final, cuando todo está validado. | No |
+| `dev` | Desarrollo del día a día | No |
+| `test` | Integración y despliegue | **Sí** |
+| `main` | Entrega final | No |
 
-- Los jobs usan **Branch Specifier `*/test`**. Un push a `dev` no despliega nada.
-- Flujo: `dev` → PR/merge → `test` (se despliega) → al final `test` → `main`.
-- Como los jobs filtran por rama, **no hace falta un webhook distinto por rama**:
-  el mismo webhook notifica, y Jenkins ignora lo que no sea `test`.
+Los jobs usan **Branch Specifier `*/test`**. Un push a `dev` no despliega nada.
 
-Cada job necesita su **webhook** en GitHub (Settings → Webhooks), apuntando a
-`http://<jenkins>/github-webhook/`, con el trigger *GitHub hook trigger for
-GITScm polling* activado (igual que en el job anterior).
+## 7. PWA y modo offline
 
-Cada pipeline hace: **Preflight → Build → Docker → Deploy → Smoke test**.
-Si algo no responde, el build se pone rojo **antes** de culpar al proyecto.
+- Instalable: manifest + iconos 192/512/maskable + service worker.
+- Botón **Instalar** en la barra superior cuando el navegador lo ofrece.
+- **Aviso visible de modo offline** en la parte superior de la pantalla.
+- La última agenda y el historial se guardan en el dispositivo y se muestran
+  marcados como *datos guardados* cuando no hay red.
+- `/api/` **nunca** se cachea: no se muestran citas viejas como si fueran actuales.
 
-## 5. Desarrollo local
+## 8. Desarrollo local
 
 ```bash
-# Backend
-cd backend && npm install && npm run dev     # :8080
-
-# Frontend (otra terminal)
-cd frontend && npm install && npm run dev    # :5173, proxy /api → :8080
+cd service && npm install && npm run dev    # :8080
+cd client  && npm install && npm run dev    # :5173, proxy /api → :8080
 ```
 
-Requiere un MySQL local o el remoto (ajustar `DB_*` en el entorno).
+Variables mínimas para correr en local:
 
-## 6. API
+```bash
+JWT_SECRET=un-secreto-local-de-mas-de-24-caracteres
+ADMIN_EMAIL=admin@turnos.mx
+ADMIN_PASSWORD=unaClaveSegura123
+DB_HOST=127.0.0.1 DB_NAME=turnos_db DB_USER=turnos_user DB_PASSWORD=...
+```
 
-| Método | Ruta | Descripción |
+## 9. API
+
+| Método | Ruta | Acceso |
 |---|---|---|
-| `GET` | `/health` | estado + conexión real a la DB |
-| `GET` | `/api/services` | catálogo activo |
-| `GET` | `/api/services/specialists` | personal activo |
-| `GET` | `/api/appointments?date=YYYY-MM-DD` | agenda del día |
-| `GET` | `/api/appointments/:id` | detalle |
-| `POST` | `/api/appointments` | reservar |
-| `PATCH` | `/api/appointments/:id/status` | confirmar / cancelar / atender |
+| `GET` | `/health` | público |
+| `POST` | `/api/auth/login` | público |
+| `POST` | `/api/auth/logout` | sesión |
+| `GET` | `/api/auth/me` | sesión |
+| `GET` | `/api/services` | sesión |
+| `POST` `PUT` `DELETE` | `/api/services/:id?` | SuperAdmin |
+| `GET` | `/api/specialists` | sesión |
+| `POST` `PUT` `DELETE` | `/api/specialists/:id?` | SuperAdmin |
+| `GET` `POST` `PUT` `DELETE` | `/api/users/:id?` | SuperAdmin |
+| `GET` | `/api/appointments?date=YYYY-MM-DD` | staff: todas · cliente: las suyas |
+| `POST` | `/api/appointments` | sesión |
+| `PATCH` | `/api/appointments/:id/status` | staff · cliente solo cancelar |
+| `PATCH` | `/api/appointments/:id` | staff (reagendar) |
 
-## 7. Decisiones que protegen el despliegue
+## 10. Decisiones que protegen el despliegue
 
 | Decisión | Por qué |
 |---|---|
 | Imágenes `turnos-*` y `-p turnos` | No pisa las imágenes de los otros proyectos |
-| Solo `expose:`, nunca `ports:` | Evita choques de puertos en el host |
+| Solo `expose:`, nunca `ports:` | Evita choques y cumple la regla del EC2 |
 | Red `external: true` | La infraestructura manda; el proyecto no crea redes |
-| Bootstrap de tablas en el arranque | Cero pasos manuales, cero migraciones olvidadas |
-| `dateStrings: true` en MySQL | Cero bugs de zona horaria en las citas |
-| `/health` consulta la DB | Un contenedor "vivo" pero sin DB se detecta al instante |
+| `--no-deps` por servicio | Un deploy del front no tumba el back |
+| Tablas creadas al arrancar | Cero pasos manuales |
+| `dateStrings: true` en MySQL | Cero bugs de zona horaria |
+| `/health` consulta la DB | Detecta "contenedor vivo pero sin base" |
 | `try_files … /index.html` | Refrescar `/reservar` no da 404 |
 | `.gitattributes` con `eol=lf` | Un `.sh` con CRLF rompe Jenkins en Linux |
-| Service worker que no cachea `/api/` | Nunca muestra citas viejas |
 
-## 8. Pendientes (siguiente iteración, sin tocar el despliegue)
+## 11. Pendientes
 
-- Autenticación y roles (SuperAdmin / Especialista / Cliente).
-- CRUD de catálogos desde la UI.
-- Notificaciones de estado de turno.
-- Reagendado con validación de traslapes por especialista.
+- Notificaciones de cambio de estado de la cita.
+- Reportes de ocupación por especialista.
+- Recuperación de contraseña por correo.
+
+La validación de infraestructura y el smoke test viven **dentro de cada
+`Jenkinsfile`** (stages `Preflight` y `Smoke test`), sin scripts externos.
