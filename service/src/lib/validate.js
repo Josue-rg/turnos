@@ -4,8 +4,9 @@
  * y responder 400 con detalle, en vez de un error genérico.
  */
 
-export const ROLES = ['SUPERADMIN', 'RECEPCIONISTA', 'CLIENTE'];
+export const ROLES = ['SUPERADMIN', 'RECEPCIONISTA', 'ESPECIALISTA', 'CLIENTE'];
 export const STATUSES = ['PENDIENTE', 'CONFIRMADA', 'CANCELADA', 'ATENDIDA'];
+export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
 
 const trim = (v) => (typeof v === 'string' ? v.trim() : '');
 
@@ -34,6 +35,19 @@ export function isRole(value) {
 
 export function isStatus(value) {
   return STATUSES.includes(value);
+}
+
+/** "HH:MM" o "HH:mm:ss", entre 00:00 y 23:59. */
+export function isTime(value) {
+  if (typeof value !== 'string') return false;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value.trim());
+  return Boolean(match);
+}
+
+/** Día de la semana: 0 = domingo … 6 = sábado. */
+export function isWeekday(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 6;
 }
 
 export function isDuration(value) {

@@ -15,7 +15,7 @@ export async function requireAuth(req, res, next) {
     }
 
     const [rows] = await pool.query(
-      'SELECT id, name, email, role, phone, active FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, name, email, role, phone, specialist_id, active FROM users WHERE id = ? LIMIT 1',
       [payload.sub],
     );
     const user = rows[0];
