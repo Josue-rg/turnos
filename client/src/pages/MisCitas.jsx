@@ -120,6 +120,7 @@ export default function MisCitas() {
                     <p className="truncate text-[14px] text-ink">{item.service_name}</p>
                     <p className="truncate text-[13px] text-muted">
                       {item.specialist_name ?? 'Sin especialista asignado'}
+                      {item.branch_name ? ` · ${item.branch_name}` : ''}
                     </p>
                   </div>
 

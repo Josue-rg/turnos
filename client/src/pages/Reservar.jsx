@@ -5,9 +5,10 @@ import { useAuth } from '../auth.jsx';
 
 const EMPTY = {
   service_id: '',
+  branch_id: '',
   specialist_id: '',
   date: todayISO(),
-  time: '09:00',
+  time: '',
   client_name: '',
   client_phone: '',
   notes: '',
@@ -23,10 +24,14 @@ function SummaryRow({ label, value }) {
 }
 
 export default function Reservar() {
-  const { user, isStaff } = useAuth();
+  const { user, canManageAgenda } = useAuth();
   const [form, setForm] = useState(EMPTY);
   const [services, setServices] = useState([]);
   const [specialists, setSpecialists] = useState([]);
+  const [branches, setBranches] = useState([]);
+  const [slots, setSlots] = useState([]);
+  const [slotSpecialist, setSlotSpecialist] = useState(null);
+  const [loadingSlots, setLoadingSlots] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [created, setCreated] = useState(null);
@@ -34,9 +39,14 @@ export default function Reservar() {
   useEffect(() => {
     (async () => {
       try {
-        const [svc, esp] = await Promise.all([api('/services'), api('/specialists')]);
+        const [svc, esp, br] = await Promise.all([
+          api('/services'),
+          api('/specialists'),
+          api('/branches'),
+        ]);
         setServices(svc);
         setSpecialists(esp);
+        setBranches(br);
         setForm((prev) => ({ ...prev, service_id: svc[0]?.id ?? '' }));
       } catch (err) {
         setError(err.message);
@@ -44,12 +54,72 @@ export default function Reservar() {
     })();
   }, []);
 
+  // Cada cambio de servicio / sucursal / especialista / fecha recalcula horarios.
+  useEffect(() => {
+    let alive = true;
+    if (!form.service_id || !form.date) {
+      setSlots([]);
+      return () => {
+        alive = false;
+      };
+    }
+
+    setLoadingSlots(true);
+    const params = new URLSearchParams({
+      date: form.date,
+      service_id: String(form.service_id),
+    });
+    if (form.specialist_id) params.set('specialist_id', String(form.specialist_id));
+    if (form.branch_id) params.set('branch_id', String(form.branch_id));
+
+    api(`/availability?${params.toString()}`)
+      .then((data) => {
+        if (!alive) return;
+        setSlots(Array.isArray(data.slots) ? data.slots : []);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setSlots([]);
+        setError(err.message);
+      })
+      .finally(() => {
+        if (alive) setLoadingSlots(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.service_id, form.specialist_id, form.branch_id, form.date]);
+
+  // Al cambiar de día o filtros, se limpia el horario elegido.
+  useEffect(() => {
+    setForm((prev) => ({ ...prev, time: '' }));
+    setSlotSpecialist(null);
+  }, [form.service_id, form.specialist_id, form.branch_id, form.date]);
+
   const selectedService = services.find((s) => String(s.id) === String(form.service_id));
   const selectedSpecialist = specialists.find((s) => String(s.id) === String(form.specialist_id));
-  const showClientFields = isStaff || !user.phone;
+  const selectedBranch = branches.find((b) => String(b.id) === String(form.branch_id));
+  const showClientFields = canManageAgenda || !user.phone;
+
+  const visibleSpecialists = form.branch_id
+    ? specialists.filter((s) => String(s.branch_id ?? '') === String(form.branch_id))
+    : specialists;
 
   function update(field) {
-    return (e) => setForm((prev) => ({ ...prev, [field]: e.target.value }));
+    return (e) =>
+      setForm((prev) => ({
+        ...prev,
+        [field]: e.target.value,
+        ...(field === 'branch_id' ? { specialist_id: '' } : {}),
+      }));
+  }
+
+  function chooseSlot(slot) {
+    setForm((prev) => ({ ...prev, time: slot.time }));
+    setSlotSpecialist(slot.specialist_id ?? null);
   }
 
   async function onSubmit(e) {
@@ -58,19 +128,28 @@ export default function Reservar() {
     setError(null);
     setCreated(null);
     try {
+      if (!form.time) throw new Error('Selecciona un horario disponible');
+
       const appointment = await api('/appointments', {
         method: 'POST',
         body: JSON.stringify({
           service_id: Number(form.service_id),
-          specialist_id: form.specialist_id ? Number(form.specialist_id) : null,
-          client_name: isStaff ? form.client_name : user.name,
+          branch_id: form.branch_id ? Number(form.branch_id) : null,
+          specialist_id: slotSpecialist ?? (form.specialist_id ? Number(form.specialist_id) : null),
+          client_name: canManageAgenda ? form.client_name : user.name,
           client_phone: form.client_phone || user.phone || '',
           starts_at: `${form.date}T${form.time}`,
           notes: form.notes || null,
         }),
       });
       setCreated(appointment);
-      setForm((prev) => ({ ...EMPTY, date: prev.date, service_id: prev.service_id }));
+      setForm((prev) => ({
+        ...EMPTY,
+        date: prev.date,
+        service_id: prev.service_id,
+        branch_id: prev.branch_id,
+      }));
+      setSlotSpecialist(null);
     } catch (err) {
       setError(err.details ? err.details.map((d) => d.message).join(' · ') : err.message);
     } finally {
@@ -96,6 +175,11 @@ export default function Reservar() {
               {created.service_name}
               {created.specialist_name ? ` — ${created.specialist_name}` : ''}
             </p>
+            {created.branch_name && (
+              <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                {created.branch_name}
+              </p>
+            )}
           </div>
 
           <p className="mt-5 font-mono text-[9px] uppercase leading-relaxed tracking-[0.12em] text-muted">
@@ -103,8 +187,8 @@ export default function Reservar() {
           </p>
 
           <div className="mt-7 flex flex-col gap-2.5">
-            <Link to={isStaff ? '/' : '/mis-citas'} className="btn-solid w-full">
-              {isStaff ? 'Ver agenda' : 'Ver mis citas'}
+            <Link to={canManageAgenda ? '/' : '/mis-citas'} className="btn-solid w-full">
+              {canManageAgenda ? 'Ver agenda' : 'Ver mis citas'}
             </Link>
             <button type="button" className="btn-line w-full" onClick={() => setCreated(null)}>
               Reservar otra
@@ -121,7 +205,7 @@ export default function Reservar() {
         <p className="eyebrow">Nueva reserva</p>
         <h1 className="mt-2 text-[2.6rem] sm:text-[3.4rem]">Reservar</h1>
         <p className="mt-2 max-w-md text-[13px] text-muted">
-          Elige servicio, día y hora. La cita queda pendiente y recepción la confirma.
+          Elige servicio y día: solo aparecen los horarios que de verdad están libres.
         </p>
       </section>
 
@@ -146,13 +230,27 @@ export default function Reservar() {
               </select>
             </div>
 
-            <div className="sm:col-span-2">
+            {branches.length > 0 && (
+              <div>
+                <label className="lbl" htmlFor="sucursal">
+                  Sucursal
+                </label>
+                <select id="sucursal" className="field" value={form.branch_id} onChange={update('branch_id')}>
+                  <option value="">Todas</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className={branches.length > 0 ? '' : 'sm:col-span-2'}>
               <label className="lbl" htmlFor="especialista">
                 Especialista
               </label>
               <select id="especialista" className="field" value={form.specialist_id} onChange={update('specialist_id')}>
                 <option value="">Sin preferencia</option>
-                {specialists.map((s) => (
+                {visibleSpecialists.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
                     {s.area ? ` — ${s.area}` : ''}
@@ -175,22 +273,38 @@ export default function Reservar() {
                 required
               />
             </div>
-            <div>
-              <label className="lbl" htmlFor="hora">
-                Hora
-              </label>
-              <input
-                id="hora"
-                type="time"
-                className="field font-mono text-[11px]"
-                step="900"
-                value={form.time}
-                onChange={update('time')}
-                required
-              />
+
+            <div className="sm:col-span-2">
+              <p className="lbl">Horarios disponibles</p>
+              {loadingSlots ? (
+                <p className="py-6 text-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                  Buscando horarios
+                </p>
+              ) : slots.length === 0 ? (
+                <p className="border border-dashed border-line px-4 py-6 text-center text-[12px] text-muted">
+                  No hay horarios libres ese día. Prueba otra fecha o sucursal.
+                </p>
+              ) : (
+                <div className="mt-1 grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {slots.map((slot) => (
+                    <button
+                      key={`${slot.time}-${slot.specialist_id}`}
+                      type="button"
+                      onClick={() => chooseSlot(slot)}
+                      className={`border px-2 py-2 font-mono text-[11px] transition-colors ${
+                        form.time === slot.time
+                          ? 'border-ink bg-ink text-canvas'
+                          : 'border-line text-ink-soft hover:border-ink hover:text-ink'
+                      }`}
+                    >
+                      {slot.time}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {!isStaff && (
+            {!canManageAgenda && (
               <div className="sm:col-span-2 border-l-2 border-line pl-4">
                 <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">A nombre de</p>
                 <p className="mt-1 text-[13px] text-ink">
@@ -204,9 +318,9 @@ export default function Reservar() {
               <>
                 <div>
                   <label className="lbl" htmlFor="nombre">
-                    {isStaff ? 'Cliente' : 'Teléfono de contacto'}
+                    {canManageAgenda ? 'Cliente' : 'Teléfono de contacto'}
                   </label>
-                  {isStaff ? (
+                  {canManageAgenda ? (
                     <input
                       id="nombre"
                       className="field"
@@ -228,7 +342,7 @@ export default function Reservar() {
                     />
                   )}
                 </div>
-                {isStaff && (
+                {canManageAgenda && (
                   <div>
                     <label className="lbl" htmlFor="telefono">
                       Teléfono
@@ -269,7 +383,7 @@ export default function Reservar() {
             </p>
           )}
 
-          <button type="submit" className="btn-solid mt-6 w-full" disabled={saving}>
+          <button type="submit" className="btn-solid mt-6 w-full" disabled={saving || !form.time}>
             {saving ? 'Guardando' : 'Confirmar reserva'}
           </button>
         </form>
@@ -286,8 +400,16 @@ export default function Reservar() {
           <dl className="mt-5 border-t border-line">
             <SummaryRow label="Duración" value={`${selectedService?.duration_min ?? 30} min`} />
             <SummaryRow label="Fecha" value={compactDate(form.date)} />
-            <SummaryRow label="Hora" value={form.time} />
-            <SummaryRow label="Especialista" value={selectedSpecialist?.name ?? 'Sin preferencia'} />
+            <SummaryRow label="Hora" value={form.time || 'Elige un horario'} />
+            <SummaryRow label="Sucursal" value={selectedBranch?.name ?? 'Cualquiera'} />
+            <SummaryRow
+              label="Especialista"
+              value={
+                slotSpecialist
+                  ? specialists.find((s) => s.id === slotSpecialist)?.name ?? selectedSpecialist?.name ?? 'Asignado'
+                  : selectedSpecialist?.name ?? 'Se asigna al confirmar'
+              }
+            />
           </dl>
 
           <div className="mt-4 flex items-baseline justify-between">

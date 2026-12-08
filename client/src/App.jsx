@@ -24,6 +24,7 @@ function Mark() {
 const ROLE_LABEL = {
   SUPERADMIN: 'SuperAdmin',
   RECEPCIONISTA: 'Recepción',
+  ESPECIALISTA: 'Especialista',
   CLIENTE: 'Cliente',
 };
 
@@ -48,7 +49,7 @@ function Shell({ children }) {
 }
 
 export default function App() {
-  const { user, loading, logout, isStaff, isAdmin } = useAuth();
+  const { user, loading, logout, canManageAgenda, isAdmin } = useAuth();
 
   if (loading) {
     return (
@@ -80,7 +81,7 @@ export default function App() {
     );
   }
 
-  const links = isStaff
+  const links = canManageAgenda
     ? [
         { to: '/', label: 'Agenda', end: true },
         { to: '/reservar', label: 'Reservar' },
@@ -97,7 +98,7 @@ export default function App() {
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-line bg-canvas/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-4 sm:px-8">
-          <Link to={isStaff ? '/' : '/mis-citas'} className="flex shrink-0 items-center gap-2.5 text-ink">
+          <Link to={canManageAgenda ? '/' : '/mis-citas'} className="flex shrink-0 items-center gap-2.5 text-ink">
             <Mark />
             <span className="font-serif text-[19px] tracking-[-0.02em]">Turnos</span>
             <span className="hidden border-l border-line pl-2.5 font-mono text-[9px] uppercase tracking-[0.2em] text-muted lg:inline">
@@ -143,7 +144,7 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <Routes>
-          <Route path="/" element={isStaff ? <Agenda /> : <Navigate to="/mis-citas" replace />} />
+          <Route path="/" element={canManageAgenda ? <Agenda /> : <Navigate to="/mis-citas" replace />} />
           <Route path="/mis-citas" element={<MisCitas />} />
           <Route path="/reservar" element={<Reservar />} />
           <Route path="/servicios" element={<Servicios />} />
@@ -157,7 +158,7 @@ export default function App() {
                 <p className="mt-2 text-sm text-muted">
                   La ruta existe en el navegador pero no en la aplicación.
                 </p>
-                <Link to={isStaff ? '/' : '/mis-citas'} className="btn-line mt-6">
+                <Link to={canManageAgenda ? '/' : '/mis-citas'} className="btn-line mt-6">
                   Volver
                 </Link>
               </div>

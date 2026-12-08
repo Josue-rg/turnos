@@ -34,6 +34,24 @@ export function AuthProvider({ children }) {
     return logged;
   }, []);
 
+  const signup = useCallback(async (payload) => {
+    const created = await api('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setUser(created);
+    return created;
+  }, []);
+
+  const setup = useCallback(async (payload) => {
+    const created = await api('/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setUser(created);
+    return created;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api('/auth/logout', { method: 'POST' });
@@ -47,11 +65,18 @@ export function AuthProvider({ children }) {
       user,
       loading: user === undefined,
       login,
+      signup,
+      setup,
       logout,
       isStaff: user?.role === 'SUPERADMIN' || user?.role === 'RECEPCIONISTA',
       isAdmin: user?.role === 'SUPERADMIN',
+      isSpecialist: user?.role === 'ESPECIALISTA',
+      canManageAgenda:
+        user?.role === 'SUPERADMIN' ||
+        user?.role === 'RECEPCIONISTA' ||
+        user?.role === 'ESPECIALISTA',
     }),
-    [user, login, logout],
+    [user, login, signup, setup, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -63,6 +63,59 @@ export function toHHmm(minutes) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+/** Día de la semana de una fecha "YYYY-MM-DD". 0 = domingo … 6 = sábado. */
+export function weekdayOf(date) {
+  if (!isValidDate(date)) return null;
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/** Minutos desde medianoche de un "HH:MM", "HH:MM:SS" o un DATETIME completo. */
+export function minutesOf(value) {
+  const raw = String(value ?? '');
+  // DATETIME completo ("2026-12-07 09:30:00") vs hora sola ("09:30" / "09:30:00").
+  const hhmm = raw.includes('-') ? raw.slice(11, 16) : raw.slice(0, 5);
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** ¿Se cruzan dos intervalos [inicio, fin) en minutos? */
+export function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+  return aStart < bEnd && bStart < aEnd;
+}
+
+/** "ahora" como DATETIME local de pared, mismo formato que MySQL. */
+export function localNow() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
+    d.getMinutes(),
+  )}:${pad(d.getSeconds())}`;
+}
+
+export function isPastDateTime(value) {
+  return String(value) < localNow();
+}
+
+/**
+ * Horarios candidatos de un día: desde la apertura hasta que el servicio
+ * alcance a terminar antes del cierre, avanzando por el paso configurado.
+ */
+export function generateSlots({ openTime, closeTime, durationMin = 30, stepMin = 30 }) {
+  const start = minutesOf(openTime);
+  const end = minutesOf(closeTime);
+  if (start == null || end == null || end <= start) return [];
+
+  const slots = [];
+  const step = Math.max(5, Number(stepMin) || 30);
+  const duration = Math.max(5, Number(durationMin) || 30);
+  for (let t = start; t + duration <= end; t += step) {
+    slots.push(toHHmm(t));
+  }
+  return slots;
+}
+
 /**
  * Genera los horarios disponibles de un día, dado el horario del negocio.
  * Se usa en la pantalla de reserva para no dejar capturar horas imposibles.

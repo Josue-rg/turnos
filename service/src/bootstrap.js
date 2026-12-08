@@ -10,17 +10,43 @@ import { hashPassword } from './lib/auth.js';
  *   - no hay migraciones manuales ni pasos ocultos en el despliegue.
  */
 const DDL = [
+  `CREATE TABLE IF NOT EXISTS branches (
+     id         INT AUTO_INCREMENT PRIMARY KEY,
+     name       VARCHAR(120)  NOT NULL,
+     address    VARCHAR(200)  NULL,
+     phone      VARCHAR(30)   NULL,
+     active     TINYINT(1)    NOT NULL DEFAULT 1,
+     created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS specialists (
+     id         INT AUTO_INCREMENT PRIMARY KEY,
+     name       VARCHAR(120) NOT NULL,
+     area       VARCHAR(120) NULL,
+     branch_id  INT          NULL,
+     active     TINYINT(1)   NOT NULL DEFAULT 1,
+     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     CONSTRAINT fk_specialists_branch
+       FOREIGN KEY (branch_id) REFERENCES branches(id),
+     KEY idx_specialists_branch (branch_id)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS users (
      id            INT AUTO_INCREMENT PRIMARY KEY,
      name          VARCHAR(120) NOT NULL,
      email         VARCHAR(160) NOT NULL,
      password_hash VARCHAR(255) NOT NULL,
-     role          ENUM('SUPERADMIN','RECEPCIONISTA','CLIENTE') NOT NULL DEFAULT 'CLIENTE',
+     role          ENUM('SUPERADMIN','RECEPCIONISTA','ESPECIALISTA','CLIENTE')
+                   NOT NULL DEFAULT 'CLIENTE',
      phone         VARCHAR(30)  NULL,
+     specialist_id INT          NULL,
      active        TINYINT(1)   NOT NULL DEFAULT 1,
      created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
      UNIQUE KEY uq_users_email (email),
-     KEY idx_users_role (role)
+     UNIQUE KEY uq_users_specialist (specialist_id),
+     KEY idx_users_role (role),
+     CONSTRAINT fk_users_specialist
+       FOREIGN KEY (specialist_id) REFERENCES specialists(id)
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS services (
@@ -32,18 +58,11 @@ const DDL = [
      created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
-  `CREATE TABLE IF NOT EXISTS specialists (
-     id         INT AUTO_INCREMENT PRIMARY KEY,
-     name       VARCHAR(120) NOT NULL,
-     area       VARCHAR(120) NULL,
-     active     TINYINT(1)   NOT NULL DEFAULT 1,
-     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
-   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-
   `CREATE TABLE IF NOT EXISTS appointments (
      id            INT AUTO_INCREMENT PRIMARY KEY,
      service_id    INT          NOT NULL,
      specialist_id INT          NULL,
+     branch_id     INT          NULL,
      client_id     INT          NULL,
      client_name   VARCHAR(120) NOT NULL,
      client_phone  VARCHAR(30)  NOT NULL,
@@ -57,12 +76,27 @@ const DDL = [
        FOREIGN KEY (service_id) REFERENCES services(id),
      CONSTRAINT fk_appt_specialist
        FOREIGN KEY (specialist_id) REFERENCES specialists(id),
+     CONSTRAINT fk_appt_branch
+       FOREIGN KEY (branch_id) REFERENCES branches(id),
      CONSTRAINT fk_appt_client
        FOREIGN KEY (client_id) REFERENCES users(id),
      UNIQUE KEY uq_specialist_slot (specialist_id, starts_at),
      KEY idx_starts_at (starts_at),
      KEY idx_status (status),
      KEY idx_client (client_id)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS schedules (
+     id         INT AUTO_INCREMENT PRIMARY KEY,
+     branch_id  INT          NULL,
+     weekday    TINYINT      NOT NULL,
+     open_time  TIME         NOT NULL,
+     close_time TIME         NOT NULL,
+     slot_min   INT          NOT NULL DEFAULT 30,
+     active     TINYINT(1)   NOT NULL DEFAULT 1,
+     CONSTRAINT fk_schedules_branch
+       FOREIGN KEY (branch_id) REFERENCES branches(id),
+     KEY idx_schedules_weekday (weekday)
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
@@ -77,6 +111,17 @@ const SEED_SPECIALISTS = [
   ['Dra. Ana Ruiz', 'Veterinaria'],
   ['Lic. Marco Peña', 'Asesoría'],
   ['Barbero Luis', 'Barbería'],
+];
+
+/** Horario por defecto: L-V 9-19, sábado 9-14, domingo cerrado. */
+const SEED_SCHEDULES = [
+  [0, '09:00', '14:00', 30, 0],
+  [1, '09:00', '19:00', 30, 1],
+  [2, '09:00', '19:00', 30, 1],
+  [3, '09:00', '19:00', 30, 1],
+  [4, '09:00', '19:00', 30, 1],
+  [5, '09:00', '19:00', 30, 1],
+  [6, '09:00', '14:00', 30, 1],
 ];
 
 /**
@@ -96,6 +141,39 @@ async function ensureColumn(table, column, definition) {
   }
 }
 
+async function ensureIndex(table, indexName, definition) {
+  const [rows] = await pool.query(
+    `SELECT 1 FROM information_schema.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1`,
+    [table, indexName],
+  );
+  if (rows.length === 0) {
+    await pool.query(`ALTER TABLE ${table} ADD ${definition}`);
+    console.log(`[db] índice añadido: ${table}.${indexName}`);
+  }
+}
+
+async function ensureForeignKey(table, constraintName, definition) {
+  const [rows] = await pool.query(
+    `SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? LIMIT 1`,
+    [table, constraintName],
+  );
+  if (rows.length === 0) {
+    await pool.query(`ALTER TABLE ${table} ADD CONSTRAINT ${constraintName} ${definition}`);
+    console.log(`[db] llave foránea añadida: ${table}.${constraintName}`);
+  }
+}
+
+/** El ENUM de roles creció: se reescribe en cada arranque (operación barata). */
+async function ensureRoles() {
+  await pool.query(
+    `ALTER TABLE users MODIFY COLUMN role
+       ENUM('SUPERADMIN','RECEPCIONISTA','ESPECIALISTA','CLIENTE')
+       NOT NULL DEFAULT 'CLIENTE'`,
+  );
+}
+
 async function seedSuperAdmin() {
   const email = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
   const password = process.env.ADMIN_PASSWORD || '';
@@ -108,7 +186,7 @@ async function seedSuperAdmin() {
   if (!email || !password) {
     console.warn(
       '[db] no hay SuperAdmin y faltan ADMIN_EMAIL / ADMIN_PASSWORD en el entorno: ' +
-        'nadie podrá iniciar sesión hasta que se configuren.',
+        'se podrá crear el primero desde la pantalla de acceso.',
     );
     return;
   }
@@ -129,9 +207,34 @@ export async function bootstrapSchema() {
     await pool.query(statement);
   }
 
-  // Compatibilidad con tablas creadas antes del módulo de seguridad.
-  await ensureColumn('appointments', 'client_id', 'INT NULL');
+  // ── Migraciones para bases creadas por versiones anteriores ──────────────
+  await ensureRoles();
+  await ensureColumn('users', 'specialist_id', 'INT NULL');
+  await ensureIndex('users', 'uq_users_specialist', 'UNIQUE KEY uq_users_specialist (specialist_id)');
+  await ensureForeignKey(
+    'users',
+    'fk_users_specialist',
+    'FOREIGN KEY (specialist_id) REFERENCES specialists(id)',
+  );
 
+  await ensureColumn('specialists', 'branch_id', 'INT NULL');
+  await ensureIndex('specialists', 'idx_specialists_branch', 'KEY idx_specialists_branch (branch_id)');
+  await ensureForeignKey(
+    'specialists',
+    'fk_specialists_branch',
+    'FOREIGN KEY (branch_id) REFERENCES branches(id)',
+  );
+
+  await ensureColumn('appointments', 'client_id', 'INT NULL');
+  await ensureColumn('appointments', 'branch_id', 'INT NULL');
+  await ensureIndex('appointments', 'idx_appt_branch', 'KEY idx_appt_branch (branch_id)');
+  await ensureForeignKey(
+    'appointments',
+    'fk_appt_branch',
+    'FOREIGN KEY (branch_id) REFERENCES branches(id)',
+  );
+
+  // ── Datos de arranque ────────────────────────────────────────────────────
   const [[{ total: serviceCount }]] = await pool.query('SELECT COUNT(*) AS total FROM services');
   if (serviceCount === 0) {
     await pool.query('INSERT INTO services (name, duration_min, price) VALUES ?', [SEED_SERVICES]);
@@ -144,6 +247,17 @@ export async function bootstrapSchema() {
   if (specialistCount === 0) {
     await pool.query('INSERT INTO specialists (name, area) VALUES ?', [SEED_SPECIALISTS]);
     console.log(`[db] ${SEED_SPECIALISTS.length} especialistas de ejemplo insertados`);
+  }
+
+  const [[{ total: scheduleCount }]] = await pool.query(
+    'SELECT COUNT(*) AS total FROM schedules',
+  );
+  if (scheduleCount === 0) {
+    await pool.query(
+      'INSERT INTO schedules (weekday, open_time, close_time, slot_min, active) VALUES ?',
+      [SEED_SCHEDULES],
+    );
+    console.log('[db] horario de atención por defecto insertado');
   }
 
   await seedSuperAdmin();
