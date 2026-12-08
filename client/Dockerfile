@@ -1,6 +1,14 @@
 # ── build ────────────────────────────────────────────────────────────────────
 FROM node:20-alpine AS build
 WORKDIR /app
+
+# Subpath y prefijo de API del ambiente (test o prod).
+# Los inyecta docker-compose desde el archivo de entorno de Jenkins.
+ARG VITE_BASE_PATH=/pro-3/
+ARG VITE_API_URL=/pro-3-api/api
+ENV VITE_BASE_PATH=${VITE_BASE_PATH}
+ENV VITE_API_URL=${VITE_API_URL}
+
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .

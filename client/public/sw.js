@@ -1,13 +1,23 @@
 /* ─────────────────────────────────────────────────────────────────────────────
  * Service worker de Turnos.
  *
+ * La app vive bajo un subpath (/pro-3/ o /pro-3-test/), así que el cascarón y
+ * el fallback se calculan a partir del scope real del service worker.
+ *
  * Estrategia deliberadamente conservadora para que NUNCA rompa el despliegue:
  *   - El cascarón de la app se sirve de red y, si falla, de caché.
  *   - Los assets con hash se cachean (son inmutables).
- *   - /api/ NUNCA se cachea: los datos de citas siempre deben ser frescos.
+ *   - La API NUNCA se cachea: los datos de citas siempre deben ser frescos.
  * ──────────────────────────────────────────────────────────────────────────── */
-const CACHE = 'turnos-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png'];
+const BASE = new URL(self.registration.scope).pathname; // ej. "/pro-3/"
+const CACHE = 'turnos-v2';
+const SHELL = [
+  BASE,
+  `${BASE}index.html`,
+  `${BASE}manifest.webmanifest`,
+  `${BASE}icons/icon-192.png`,
+];
+const API_PATH = /\/api(\/|$)/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -34,12 +44,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return; // datos: siempre red
+  // Datos: siempre red, aunque el prefijo del proxy no sea exactamente "/api".
+  if (API_PATH.test(url.pathname)) return;
 
   // Navegación: red primero, caché como respaldo (modo offline).
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () => (await caches.match('/index.html')) || Response.error()),
+      fetch(request).catch(async () => (await caches.match(`${BASE}index.html`)) || Response.error()),
     );
     return;
   }
