@@ -121,17 +121,23 @@ docker compose -p turnos --env-file /ruta/turnos-env up -d --build
 certbot certonly --webroot -w ./certbot/www -d turnos.equipo.duckdns.org
 ```
 
-Al primer arranque el backend crea el SuperAdmin con `ENV_ADMIN_EMAIL` y
-`ENV_ADMIN_PASSWORD`. Desde ahí, ese usuario crea las demás cuentas en
-**Catálogos → Usuarios**.
+Al primer arranque, si no existe ningún SuperAdmin, la pantalla de acceso muestra el
+asistente **Crear administrador** (o el backend lo crea solo con `ENV_ADMIN_EMAIL` y
+`ENV_ADMIN_PASSWORD`). Desde ahí, ese usuario crea las demás cuentas en
+**Catálogos → Usuarios**: recepción, especialistas (ligados a su registro del catálogo)
+y otros administradores.
+
+Cualquier persona puede crear su propia cuenta de **cliente** desde **Crear cuenta**;
+ese registro público nunca puede asignarse otro rol.
 
 ## 5. Roles y seguridad
 
 | Rol | Qué puede hacer |
 |---|---|
-| **SuperAdmin** | Todo: agenda, CRUD de servicios, especialistas y usuarios/roles |
+| **SuperAdmin** | Todo: agenda, CRUD de servicios, especialistas, sucursales, horarios y usuarios/roles |
 | **Recepción** | Agenda del día, confirmar llegadas, reagendar, cancelar, registrar citas |
-| **Cliente** | Reservar en pocos clics y ver el estado de sus propias citas |
+| **Especialista** | Su propia agenda: confirmar, marcar atendida, reagendar y cancelar sus citas |
+| **Cliente** | Registrarse, reservar en pocos clics y ver el estado de sus propias citas |
 
 | Mecánica | Implementación |
 |---|---|
@@ -143,28 +149,38 @@ Al primer arranque el backend crea el SuperAdmin con `ENV_ADMIN_EMAIL` y
 | Fuerza bruta | 5 intentos por IP+correo cada 15 minutos |
 | Cuentas | desactivar es borrar del acceso, nunca se pierde el historial |
 
-## 6. Jenkins: 2 pipelines independientes
+## 6. Jenkins: un job por servicio y por entorno
 
-| Job | Script Path | Despliega |
+| Job | Script Path | Branch Specifier |
 |---|---|---|
-| `turnos-client` | `client/Jenkinsfile` | solo `turnos-client` |
-| `turnos-service` | `service/Jenkinsfile` | solo `turnos-service` |
+| `turnos-client-test` | `client/Jenkinsfile` | `*/test` |
+| `turnos-client-prod` | `client/Jenkinsfile` | `*/prod` |
+| `turnos-service-test` | `service/Jenkinsfile` | `*/test` |
+| `turnos-service-prod` | `service/Jenkinsfile` | `*/prod` |
 
 Cada pipeline hace **Preflight → Build/Verify → Docker → Deploy → Smoke test** y
 usa `up -d --no-deps`, así un cambio en el frontend no reinicia el backend.
 
+La credencial es siempre `turnos-env`, pero **cada entorno usa su propia copia**:
+se crean dos carpetas en Jenkins (`turnos/test` y `turnos/prod`), cada una con su
+credencial *Secret file* `turnos-env` (credenciales con el mismo ID en carpetas
+distintas no chocan). Así test y prod apuntan a bases de datos y secretos distintos
+sin cambiar el `Jenkinsfile`.
+
 Cada job necesita su **webhook** en GitHub (Settings → Webhooks) apuntando a
 `http://<jenkins>/github-webhook/`.
 
-### Ramas
+### Ramas (cláusula [7])
 
 | Rama | Para qué | ¿Despliega? |
 |---|---|---|
-| `dev` | Desarrollo del día a día | No |
-| `test` | Integración y despliegue | **Sí** |
-| `main` | Entrega final | No |
+| `main` | Subida inicial; ya no se toca | No |
+| `develop` | Desarrollo del día a día | No |
+| `test` | Integración / QA; recibe PR de `develop` | **Sí** (jobs `*-test`) |
+| `prod` | Producción; recibe PR de `test` | **Sí** (jobs `*-prod`) |
 
-Los jobs usan **Branch Specifier `*/test`**. Un push a `dev` no despliega nada.
+El flujo es `main → develop --[PR]--> test --[PR]--> prod`. Un push a `develop`
+no despliega nada: hay que abrir el PR y mergearlo.
 
 ## 7. PWA y modo offline
 
@@ -196,18 +212,26 @@ DB_HOST=127.0.0.1 DB_NAME=turnos_db DB_USER=turnos_user DB_PASSWORD=...
 | Método | Ruta | Acceso |
 |---|---|---|
 | `GET` | `/health` | público |
+| `GET` | `/api/auth/setup` | público · ¿falta el primer SuperAdmin? |
+| `POST` | `/api/auth/setup` | público · crea el primer SuperAdmin |
+| `POST` | `/api/auth/register` | público · alta de `CLIENTE` |
 | `POST` | `/api/auth/login` | público |
 | `POST` | `/api/auth/logout` | sesión |
 | `GET` | `/api/auth/me` | sesión |
 | `GET` | `/api/services` | sesión |
 | `POST` `PUT` `DELETE` | `/api/services/:id?` | SuperAdmin |
-| `GET` | `/api/specialists` | sesión |
+| `GET` | `/api/specialists?branch_id=` | sesión |
 | `POST` `PUT` `DELETE` | `/api/specialists/:id?` | SuperAdmin |
+| `GET` | `/api/branches` | sesión |
+| `POST` `PUT` `DELETE` | `/api/branches/:id?` | SuperAdmin |
+| `GET` | `/api/schedules` | sesión |
+| `PUT` | `/api/schedules/:weekday` | SuperAdmin |
 | `GET` `POST` `PUT` `DELETE` | `/api/users/:id?` | SuperAdmin |
-| `GET` | `/api/appointments?date=YYYY-MM-DD` | staff: todas · cliente: las suyas |
-| `POST` | `/api/appointments` | sesión |
-| `PATCH` | `/api/appointments/:id/status` | staff · cliente solo cancelar |
-| `PATCH` | `/api/appointments/:id` | staff (reagendar) |
+| `GET` | `/api/availability?date&service_id[&specialist_id][&branch_id]` | sesión · horarios libres |
+| `GET` | `/api/appointments?date=YYYY-MM-DD` | staff: todas · especialista: suyas · cliente: las suyas |
+| `POST` | `/api/appointments` | sesión · valida horario y asigna especialista |
+| `PATCH` | `/api/appointments/:id/status` | staff · especialista su agenda · cliente solo cancelar |
+| `PATCH` | `/api/appointments/:id` | staff o especialista (reagendar) |
 
 ## 10. Decisiones que protegen el despliegue
 
@@ -222,6 +246,9 @@ DB_HOST=127.0.0.1 DB_NAME=turnos_db DB_USER=turnos_user DB_PASSWORD=...
 | `/health` consulta la DB | Detecta "contenedor vivo pero sin base" |
 | `try_files … /index.html` | Refrescar `/reservar` no da 404 |
 | `.gitattributes` con `eol=lf` | Un `.sh` con CRLF rompe Jenkins en Linux |
+| Horarios y disponibilidad en el servidor | El navegador no puede inventar horas |
+| Registro público siempre `CLIENTE` | Nadie se auto-asigna un rol |
+| Primer SuperAdmin por asistente | Una instalación nueva nunca queda bloqueada |
 
 ## 11. Pendientes
 

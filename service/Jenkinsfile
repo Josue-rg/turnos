@@ -1,9 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Pipeline: turnos · service  (backend)
 //
-// Job de Jenkins:  turnos-service
+// Job de Jenkins:  turnos-service-test / turnos-service-prod
 //   - Script Path : service/Jenkinsfile
-//   - Branch      : */test   (test es la rama de despliegue)
+//   - Branch      : */test (QA) o */prod (producción), según el job
 //   - Trigger     : GitHub hook trigger for GITScm polling (webhook)
 //   - Credencial  : turnos-env  (Secret file con las variables ENV_*)
 //
