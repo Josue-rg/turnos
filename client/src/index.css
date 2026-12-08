@@ -1,0 +1,115 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-canvas text-ink-soft antialiased;
+    line-height: 1.6;
+    font-feature-settings: 'ss01' on, 'cv01' on;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-serif text-ink;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+  }
+
+  ::selection {
+    background: #e9e5d8;
+    color: #141414;
+  }
+
+  input[type='date'],
+  input[type='time'] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='time']::-webkit-calendar-picker-indicator {
+    opacity: 0.45;
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .eyebrow {
+    @apply font-mono text-[10px] uppercase tracking-[0.18em] text-muted;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-[5px] px-4 py-2.5
+           text-[13px] font-medium transition-colors
+           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2
+           focus-visible:outline-ink disabled:pointer-events-none disabled:opacity-40;
+  }
+
+  .btn-solid {
+    @apply btn bg-ink text-canvas hover:bg-[#2c2c2c] active:scale-[0.99];
+  }
+
+  .btn-line {
+    @apply btn border border-line bg-transparent text-ink hover:border-[#d7d6d0] hover:bg-white;
+  }
+
+  .btn-quiet {
+    @apply inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em]
+           text-muted transition-colors hover:text-ink
+           disabled:pointer-events-none disabled:opacity-40;
+  }
+
+  .field {
+    @apply w-full rounded-[5px] border border-line bg-white px-3 py-2.5 text-sm text-ink
+           placeholder:text-[#a8a7a2]
+           focus:border-[#c9c8c2] focus:outline-none;
+  }
+
+  .lbl {
+    @apply mb-1.5 block font-mono text-[10px] uppercase tracking-[0.14em] text-muted;
+  }
+
+  .tag {
+    @apply inline-flex items-center rounded-full px-2.5 py-[3px]
+           font-mono text-[9px] uppercase tracking-[0.12em];
+  }
+
+  .hairline {
+    @apply border-line;
+  }
+}
+
+@layer utilities {
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal {
+      animation: reveal 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    animation: none !important;
+  }
+}
