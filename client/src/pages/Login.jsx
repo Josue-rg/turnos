@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 
@@ -32,6 +32,14 @@ export default function Login() {
   const [error, setError] = useState(null);
   const [sending, setSending] = useState(false);
   const [checking, setChecking] = useState(true);
+  const confirmRef = useRef(null);
+
+  useEffect(() => {
+    const el = confirmRef.current;
+    if (!el) return;
+    const mismatch = form.confirm.length > 0 && form.confirm !== form.password;
+    el.setCustomValidity(mismatch ? 'Las contraseñas no coinciden' : '');
+  }, [form.password, form.confirm]);
 
   useEffect(() => {
     let alive = true;
@@ -64,13 +72,18 @@ export default function Login() {
     event.preventDefault();
     setSending(true);
     setError(null);
+
+    if (mode !== 'login' && form.password !== form.confirm) {
+      confirmRef.current?.setCustomValidity('Las contraseñas no coinciden');
+      confirmRef.current?.reportValidity();
+      setSending(false);
+      return;
+    }
+
     try {
       if (mode === 'login') {
         await login(form.email.trim(), form.password);
       } else {
-        if (form.password !== form.confirm) {
-          throw new Error('Las contraseñas no coinciden');
-        }
         const payload = {
           name: form.name,
           email: form.email,
@@ -117,6 +130,7 @@ export default function Login() {
                 value={form.name}
                 onChange={update('name')}
                 minLength={3}
+                maxLength={120}
                 required
               />
             </div>
@@ -134,6 +148,7 @@ export default function Login() {
               placeholder="recepcion@turnos.mx"
               value={form.email}
               onChange={update('email')}
+              maxLength={160}
               required
             />
           </div>
@@ -150,6 +165,9 @@ export default function Login() {
                 placeholder="7711234567"
                 value={form.phone}
                 onChange={update('phone')}
+                inputMode="tel"
+                pattern="[0-9+()\s\-]{7,20}"
+                maxLength={20}
               />
             </div>
           )}
@@ -167,6 +185,7 @@ export default function Login() {
               value={form.password}
               onChange={update('password')}
               minLength={isLogin ? undefined : 8}
+              maxLength={72}
               required
             />
           </div>
@@ -178,6 +197,7 @@ export default function Login() {
               </label>
               <input
                 id="confirm"
+                ref={confirmRef}
                 type="password"
                 className="field"
                 autoComplete="new-password"
@@ -185,6 +205,7 @@ export default function Login() {
                 value={form.confirm}
                 onChange={update('confirm')}
                 minLength={8}
+                maxLength={72}
                 required
               />
             </div>

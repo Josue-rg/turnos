@@ -115,6 +115,8 @@ function ServicesTab() {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="Consulta general"
               required
+              minLength={3}
+              maxLength={120}
             />
           </div>
           <div className="w-[110px]">
@@ -136,7 +138,8 @@ function ServicesTab() {
               id="svc-price"
               type="number"
               min="0"
-              step="1"
+              max="1000000"
+              step="0.01"
               className="field font-mono text-[12px]"
               value={form.price}
               onChange={(e) => setForm({ ...form, price: e.target.value })}
@@ -256,6 +259,8 @@ function SpecialistsTab() {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="Dra. Ana Ruiz"
               required
+              minLength={3}
+              maxLength={120}
             />
           </div>
           <div className="min-w-[160px] flex-1">
@@ -266,6 +271,9 @@ function SpecialistsTab() {
               value={form.area}
               onChange={(e) => setForm({ ...form, area: e.target.value })}
               placeholder="Veterinaria"
+              required
+              minLength={3}
+              maxLength={120}
             />
           </div>
           <div className="min-w-[170px]">
@@ -275,8 +283,9 @@ function SpecialistsTab() {
               className="field"
               value={form.branch_id}
               onChange={(e) => setForm({ ...form, branch_id: e.target.value })}
+              required
             >
-              <option value="">Sin sucursal</option>
+              <option value="">Selecciona una sucursal…</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>
               ))}
@@ -397,6 +406,8 @@ function BranchesTab() {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="Sucursal Centro"
               required
+              minLength={3}
+              maxLength={120}
             />
           </div>
           <div className="min-w-[200px] flex-1">
@@ -407,6 +418,9 @@ function BranchesTab() {
               value={form.address}
               onChange={(e) => setForm({ ...form, address: e.target.value })}
               placeholder="Av. Reforma 123"
+              required
+              minLength={3}
+              maxLength={200}
             />
           </div>
           <div className="w-[150px]">
@@ -417,6 +431,9 @@ function BranchesTab() {
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               placeholder="Opcional"
+              inputMode="tel"
+              pattern="[0-9+()\s\-]{7,20}"
+              maxLength={20}
             />
           </div>
           <button type="submit" className="btn-solid" disabled={busy}>
@@ -477,7 +494,7 @@ function BranchesTab() {
 const DEFAULT_DAY = { open_time: '09:00', close_time: '19:00', slot_min: 30, active: false };
 
 function SchedulesTab() {
-  const { rows, error, setError, load } = useRows('/schedules?all=1');
+  const { rows, error, setError } = useRows('/schedules?all=1');
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(null);
 
@@ -498,7 +515,8 @@ function SchedulesTab() {
   }, [rows]);
 
   function update(day, field) {
-    return (e) =>
+    return (e) => {
+      setError(null);
       setDraft((prev) => ({
         ...prev,
         [day]: {
@@ -506,6 +524,7 @@ function SchedulesTab() {
           [field]: e.target.type === 'checkbox' ? e.target.checked : e.target.value,
         },
       }));
+    };
   }
 
   async function save(day) {
@@ -513,7 +532,7 @@ function SchedulesTab() {
     setError(null);
     try {
       const row = draft[day];
-      await api(`/schedules/${day}`, {
+      const updated = await api(`/schedules/${day}`, {
         method: 'PUT',
         body: JSON.stringify({
           open_time: row.open_time,
@@ -522,7 +541,17 @@ function SchedulesTab() {
           active: row.active,
         }),
       });
-      await load();
+      // Se actualiza SOLO la fila guardada: las demás ediciones sin guardar
+      // (por ejemplo, un check desmarcado) no se pierden.
+      setDraft((prev) => ({
+        ...prev,
+        [day]: {
+          open_time: String(updated.open_time).slice(0, 5),
+          close_time: String(updated.close_time).slice(0, 5),
+          slot_min: updated.slot_min,
+          active: Boolean(updated.active),
+        },
+      }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -553,9 +582,13 @@ function SchedulesTab() {
         </TableHead>
 
         {[1, 2, 3, 4, 5, 6, 0].map((day) => (
-          <div
+          <form
             key={day}
             className="grid grid-cols-2 items-center gap-3 border-b border-line py-2.5 sm:grid-cols-[1fr_90px_90px_90px_70px_90px]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              save(day);
+            }}
           >
             <span className="col-span-2 text-[13px] text-ink sm:col-span-1">{DAY_NAMES[day]}</span>
             <input
@@ -564,6 +597,7 @@ function SchedulesTab() {
               value={draft[day].open_time}
               onChange={update(day, 'open_time')}
               aria-label={`Apertura ${DAY_NAMES[day]}`}
+              required
             />
             <input
               type="time"
@@ -571,6 +605,8 @@ function SchedulesTab() {
               value={draft[day].close_time}
               onChange={update(day, 'close_time')}
               aria-label={`Cierre ${DAY_NAMES[day]}`}
+              min={draft[day].open_time}
+              required
             />
             <input
               type="number"
@@ -581,6 +617,7 @@ function SchedulesTab() {
               value={draft[day].slot_min}
               onChange={update(day, 'slot_min')}
               aria-label={`Intervalo ${DAY_NAMES[day]}`}
+              required
             />
             <label className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
               <input
@@ -592,14 +629,13 @@ function SchedulesTab() {
               Abierto
             </label>
             <button
-              type="button"
+              type="submit"
               className="btn-quiet justify-self-end text-ink"
               disabled={busy === day}
-              onClick={() => save(day)}
             >
               {busy === day ? 'Guardando' : 'Guardar'}
             </button>
-          </div>
+          </form>
         ))}
       </div>
 
@@ -684,24 +720,29 @@ function UsersTab() {
           <div>
             <label className="lbl" htmlFor="u-name">Nombre</label>
             <input id="u-name" className="field" value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              required minLength={3} maxLength={120} />
           </div>
           <div>
             <label className="lbl" htmlFor="u-email">Correo</label>
             <input id="u-email" type="email" className="field" value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              required maxLength={160} />
           </div>
           <div>
             <label className="lbl" htmlFor="u-role">Rol</label>
             <select id="u-role" className="field" value={form.role}
-              onChange={(e) => setForm({ ...form, role: e.target.value, specialist_id: '' })}>
+              onChange={(e) => setForm({ ...form, role: e.target.value, specialist_id: '' })}
+              required>
               {ROLE_OPTIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </div>
           <div>
             <label className="lbl" htmlFor="u-phone">Teléfono</label>
             <input id="u-phone" className="field font-mono text-[12px]" value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Opcional" />
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="Opcional" inputMode="tel"
+              pattern="[0-9+()\s\-]{7,20}" maxLength={20} />
           </div>
           <div>
             <label className="lbl" htmlFor="u-pass">
@@ -709,7 +750,7 @@ function UsersTab() {
             </label>
             <input id="u-pass" type="password" className="field" value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
-              required={!editing} minLength={8} autoComplete="new-password" />
+              required={!editing} minLength={8} maxLength={72} autoComplete="new-password" />
           </div>
           {form.role === 'ESPECIALISTA' && (
             <div>
