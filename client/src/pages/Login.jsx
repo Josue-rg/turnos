@@ -7,7 +7,7 @@ const EMPTY = { name: '', email: '', phone: '', password: '', confirm: '' };
 const COPY = {
   login: {
     eyebrow: 'Acceso',
-    title: 'Iniciar sesión',
+    title: 'Me da anciedad',
     hint: 'Cada rol ve lo que le corresponde: administración, recepción, especialistas o tus propias citas.',
     action: 'Entrar',
   },
