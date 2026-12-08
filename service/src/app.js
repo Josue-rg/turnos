@@ -5,8 +5,11 @@ import { isDatabaseUp } from './db.js';
 import authRouter from './routes/auth.js';
 import servicesRouter from './routes/services.js';
 import specialistsRouter from './routes/specialists.js';
+import branchesRouter from './routes/branches.js';
+import schedulesRouter from './routes/schedules.js';
 import usersRouter from './routes/users.js';
 import appointmentsRouter from './routes/appointments.js';
+import availabilityRouter from './routes/availability.js';
 
 const app = express();
 
@@ -42,8 +45,11 @@ app.get('/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/services', servicesRouter);
 app.use('/api/specialists', specialistsRouter);
+app.use('/api/branches', branchesRouter);
+app.use('/api/schedules', schedulesRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/appointments', appointmentsRouter);
+app.use('/api/availability', availabilityRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: `Ruta no encontrada: ${req.method} ${req.originalUrl}` });

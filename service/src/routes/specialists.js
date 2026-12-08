@@ -7,14 +7,36 @@ const router = Router();
 
 router.use(requireAuth);
 
-const SELECT = 'SELECT id, name, area, active FROM specialists';
+const SELECT = `SELECT s.id, s.name, s.area, s.branch_id, b.name AS branch_name, s.active
+                  FROM specialists s
+                  LEFT JOIN branches b ON b.id = s.branch_id`;
+
+async function branchProblem(branchId) {
+  if (branchId === null || branchId === undefined || branchId === '') return null;
+  if (!isPositiveId(branchId)) return 'Sucursal inválida';
+  const [rows] = await pool.query('SELECT id FROM branches WHERE id = ? AND active = 1 LIMIT 1', [
+    branchId,
+  ]);
+  return rows.length ? null : 'La sucursal no existe o está inactiva';
+}
 
 /** GET /api/specialists — personal (todo usuario autenticado). */
 router.get('/', async (req, res, next) => {
   try {
     const includeInactive = req.user.role === 'SUPERADMIN' && req.query.all === '1';
+    const branchFilter = isPositiveId(req.query.branch_id) ? 's.branch_id = ?' : null;
+
+    const where = [];
+    const params = [];
+    if (!includeInactive) where.push('s.active = 1');
+    if (branchFilter) {
+      where.push(branchFilter);
+      params.push(Number(req.query.branch_id));
+    }
+
     const [rows] = await pool.query(
-      `${SELECT} ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY name`,
+      `${SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY s.name`,
+      params,
     );
     res.json(rows);
   } catch (err) {
@@ -25,19 +47,21 @@ router.get('/', async (req, res, next) => {
 /** POST /api/specialists — SuperAdmin */
 router.post('/', requireRole('SUPERADMIN'), async (req, res, next) => {
   try {
-    const { name, area = null } = req.body ?? {};
+    const { name, area = null, branch_id: branchId = null } = req.body ?? {};
     const details = [];
     if (!isName(name)) details.push({ field: 'name', message: 'Nombre de 3 a 120 caracteres' });
     if (area !== null && String(area).length > 120) {
       details.push({ field: 'area', message: 'Área máxima de 120 caracteres' });
     }
+    const branchError = await branchProblem(branchId);
+    if (branchError) details.push({ field: 'branch_id', message: branchError });
     if (details.length) return badRequest(res, details);
 
-    const [result] = await pool.query('INSERT INTO specialists (name, area) VALUES (?, ?)', [
-      name.trim(),
-      area ? String(area).trim() : null,
-    ]);
-    const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [result.insertId]);
+    const [result] = await pool.query(
+      'INSERT INTO specialists (name, area, branch_id) VALUES (?, ?, ?)',
+      [name.trim(), area ? String(area).trim() : null, branchId ? Number(branchId) : null],
+    );
+    const [rows] = await pool.query(`${SELECT} WHERE s.id = ?`, [result.insertId]);
     res.status(201).json(rows[0]);
   } catch (err) {
     next(err);
@@ -48,18 +72,31 @@ router.post('/', requireRole('SUPERADMIN'), async (req, res, next) => {
 router.put('/:id', requireRole('SUPERADMIN'), async (req, res, next) => {
   try {
     if (!isPositiveId(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
-    const { name, area = null, active } = req.body ?? {};
+    const { name, area = null, branch_id: branchId = null, active } = req.body ?? {};
     const details = [];
     if (!isName(name)) details.push({ field: 'name', message: 'Nombre de 3 a 120 caracteres' });
+    if (area !== null && String(area).length > 120) {
+      details.push({ field: 'area', message: 'Área máxima de 120 caracteres' });
+    }
+    const branchError = await branchProblem(branchId);
+    if (branchError) details.push({ field: 'branch_id', message: branchError });
     if (details.length) return badRequest(res, details);
 
     const [result] = await pool.query(
-      'UPDATE specialists SET name = ?, area = ?, active = ? WHERE id = ?',
-      [name.trim(), area ? String(area).trim() : null, active === false ? 0 : 1, req.params.id],
+      'UPDATE specialists SET name = ?, area = ?, branch_id = ?, active = ? WHERE id = ?',
+      [
+        name.trim(),
+        area ? String(area).trim() : null,
+        branchId ? Number(branchId) : null,
+        active === false ? 0 : 1,
+        req.params.id,
+      ],
     );
-    if (result.affectedRows === 0) return res.status(404).json({ error: 'Especialista no encontrado' });
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Especialista no encontrado' });
+    }
 
-    const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [req.params.id]);
+    const [rows] = await pool.query(`${SELECT} WHERE s.id = ?`, [req.params.id]);
     res.json(rows[0]);
   } catch (err) {
     next(err);
@@ -72,7 +109,9 @@ router.delete('/:id', requireRole('SUPERADMIN'), async (req, res, next) => {
     const [result] = await pool.query('UPDATE specialists SET active = 0 WHERE id = ?', [
       req.params.id,
     ]);
-    if (result.affectedRows === 0) return res.status(404).json({ error: 'Especialista no encontrado' });
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Especialista no encontrado' });
+    }
     res.json({ ok: true, deactivated: true });
   } catch (err) {
     next(err);
