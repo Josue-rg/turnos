@@ -197,6 +197,7 @@ export default function Agenda() {
                   <p className="truncate text-[13px] text-muted">
                     {item.service_name}
                     {item.specialist_name ? ` — ${item.specialist_name}` : ''}
+                    {item.branch_name ? ` · ${item.branch_name}` : ''}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] tracking-wide text-[#a8a7a2]">
                     {item.client_phone}
@@ -230,7 +231,7 @@ export default function Agenda() {
                     </>
                   ) : (
                     <>
-                      {item.status !== 'CONFIRMADA' && item.status !== 'ATENDIDA' && (
+                      {item.status === 'PENDIENTE' && (
                         <button
                           type="button"
                           className="btn-quiet text-ink hover:opacity-60"
@@ -241,7 +242,18 @@ export default function Agenda() {
                           Confirmar
                         </button>
                       )}
-                      {item.status !== 'CANCELADA' && (
+                      {(item.status === 'PENDIENTE' || item.status === 'CONFIRMADA') && (
+                        <button
+                          type="button"
+                          className="btn-quiet text-ink hover:opacity-60"
+                          disabled={busy === item.id}
+                          onClick={() => changeStatus(item.id, 'ATENDIDA')}
+                        >
+                          <CheckIcon />
+                          Atendida
+                        </button>
+                      )}
+                      {item.status !== 'CANCELADA' && item.status !== 'ATENDIDA' && (
                         <button
                           type="button"
                           className="btn-quiet"
@@ -256,7 +268,7 @@ export default function Agenda() {
                           Reagendar
                         </button>
                       )}
-                      {item.status !== 'CANCELADA' && (
+                      {item.status !== 'CANCELADA' && item.status !== 'ATENDIDA' && (
                         <button
                           type="button"
                           className="btn-quiet hover:text-tone-red"

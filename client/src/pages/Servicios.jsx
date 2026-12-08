@@ -84,7 +84,10 @@ export default function Servicios() {
                 {String(index + 1).padStart(2, '0')}
               </span>
               <span className="text-[14px] text-ink">{specialist.name}</span>
-              <span className="ml-auto text-right text-[12px] text-muted">{specialist.area}</span>
+              <span className="ml-auto text-right text-[12px] text-muted">
+                {specialist.area}
+                {specialist.branch_name ? ` · ${specialist.branch_name}` : ''}
+              </span>
             </li>
           ))}
         </ul>
