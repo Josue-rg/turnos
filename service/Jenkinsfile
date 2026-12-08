@@ -3,11 +3,11 @@
 //
 // Job de Jenkins:  turnos-service-test / turnos-service-prod
 //   - Script Path : service/Jenkinsfile
-//   - Branch      : */test (QA) o */prod (producción), según el job
+//   - Branch      : */test (QA) o */prod (producción)
 //   - Trigger     : GitHub hook trigger for GITScm polling (webhook)
-//   - Credencial  : turnos-env  (Secret file con las variables ENV_*)
+//   - Credencial  : turnos-env-test / turnos-env-prod (Secret file con ENV_*)
 //
-// Despliega SOLO el backend. El frontend no se reinicia (--no-deps).
+// El ambiente sale de la rama. Despliega SOLO el backend (--no-deps).
 // ─────────────────────────────────────────────────────────────────────────────
 pipeline {
   agent any
@@ -19,47 +19,67 @@ pipeline {
     timeout(time: 20, unit: 'MINUTES')
   }
 
-  environment {
-    PROJECT  = 'turnos'
-    SERVICE  = 'service'
-    ENV_FILE = credentials('turnos-env')
-    COMPOSE  = "docker compose -p ${PROJECT} --env-file ${ENV_FILE} -f docker-compose.yml"
-  }
-
   stages {
+    stage('Detectar ambiente') {
+      steps {
+        script {
+          def rawBranch = env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''
+          def branch = rawBranch.replaceFirst('^origin/', '')
+
+          if (branch == 'prod') {
+            env.APP_ENV = 'prod'
+            env.COMPOSE_PROJECT = 'turnos-prod'
+            env.ENV_CRED = 'turnos-env-prod'
+          } else if (branch == 'test') {
+            env.APP_ENV = 'test'
+            env.COMPOSE_PROJECT = 'turnos-test'
+            env.ENV_CRED = 'turnos-env-test'
+          } else {
+            error("Rama '${branch}' no autorizada para despliegue. Usa 'test' o 'prod'.")
+          }
+
+          echo "Ambiente: ${env.APP_ENV} | Proyecto: ${env.COMPOSE_PROJECT} | Credencial: ${env.ENV_CRED}"
+        }
+      }
+    }
+
     stage('Preflight') {
       steps {
-        sh '''
-          set -u
-          FAIL=0
-          echo "── preflight · turnos ──"
+        withCredentials([file(credentialsId: "${env.ENV_CRED}", variable: 'ENV_FILE')]) {
+          sh '''
+            set -u
+            FAIL=0
+            echo "── preflight · turnos-${APP_ENV}-service ──"
 
-          command -v docker >/dev/null 2>&1 || { echo "[FAIL] docker no está instalado"; FAIL=1; }
-          docker info >/dev/null 2>&1        || { echo "[FAIL] docker no responde (usuario fuera del grupo docker)"; FAIL=1; }
-          docker compose version >/dev/null 2>&1 || { echo "[FAIL] docker compose no disponible"; FAIL=1; }
+            command -v docker >/dev/null 2>&1 || { echo "[FAIL] docker no está instalado"; FAIL=1; }
+            docker info >/dev/null 2>&1        || { echo "[FAIL] docker no responde (usuario fuera del grupo docker)"; FAIL=1; }
+            docker compose version >/dev/null 2>&1 || { echo "[FAIL] docker compose no disponible"; FAIL=1; }
 
-          if [ ! -f "$ENV_FILE" ]; then
-            echo "[FAIL] no se recibió la credencial Secret file 'turnos-env'"
-            FAIL=1
-          else
-            . "$ENV_FILE"
-            [ -n "${ENV_NET:-}" ]        || { echo "[FAIL] falta ENV_NET"; FAIL=1; }
-            [ -n "${ENV_DB_HOST:-}" ]    || { echo "[FAIL] falta ENV_DB_HOST"; FAIL=1; }
-            [ -n "${ENV_DB_PORT:-}" ]    || { echo "[FAIL] falta ENV_DB_PORT"; FAIL=1; }
-            [ -n "${ENV_DB_NAME:-}" ]    || { echo "[FAIL] falta ENV_DB_NAME"; FAIL=1; }
-            [ -n "${ENV_DB_USER:-}" ]    || { echo "[FAIL] falta ENV_DB_USER"; FAIL=1; }
-            [ -n "${ENV_DB_PASS:-}" ]    || { echo "[FAIL] falta ENV_DB_PASS"; FAIL=1; }
-            [ -n "${ENV_JWT_SECRET:-}" ] || { echo "[FAIL] falta ENV_JWT_SECRET"; FAIL=1; }
-
-            if [ -n "${ENV_NET:-}" ] && ! docker network inspect "$ENV_NET" >/dev/null 2>&1; then
-              echo "[FAIL] la red externa '$ENV_NET' no existe (la crea la infraestructura)"
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "[FAIL] no se recibió la credencial Secret file '$ENV_CRED'"
               FAIL=1
-            fi
-          fi
+            else
+              . "$ENV_FILE"
+              [ -n "${ENV_APP_ENV:-}" ]    || { echo "[FAIL] falta ENV_APP_ENV"; FAIL=1; }
+              [ "${ENV_APP_ENV:-}" = "$APP_ENV" ] || { echo "[FAIL] ENV_APP_ENV (${ENV_APP_ENV:-}) no coincide con la rama ($APP_ENV)"; FAIL=1; }
+              [ -n "${ENV_NET:-}" ]        || { echo "[FAIL] falta ENV_NET"; FAIL=1; }
+              [ -n "${ENV_DB_HOST:-}" ]    || { echo "[FAIL] falta ENV_DB_HOST"; FAIL=1; }
+              [ -n "${ENV_DB_PORT:-}" ]    || { echo "[FAIL] falta ENV_DB_PORT"; FAIL=1; }
+              [ -n "${ENV_DB_NAME:-}" ]    || { echo "[FAIL] falta ENV_DB_NAME"; FAIL=1; }
+              [ -n "${ENV_DB_USER:-}" ]    || { echo "[FAIL] falta ENV_DB_USER"; FAIL=1; }
+              [ -n "${ENV_DB_PASS:-}" ]    || { echo "[FAIL] falta ENV_DB_PASS"; FAIL=1; }
+              [ -n "${ENV_JWT_SECRET:-}" ] || { echo "[FAIL] falta ENV_JWT_SECRET"; FAIL=1; }
 
-          [ "$FAIL" -eq 0 ] || { echo "PREFLIGHT FALLÓ"; exit 1; }
-          echo "PREFLIGHT OK"
-        '''
+              if [ -n "${ENV_NET:-}" ] && ! docker network inspect "$ENV_NET" >/dev/null 2>&1; then
+                echo "[FAIL] la red externa '$ENV_NET' no existe (la crea la infraestructura)"
+                FAIL=1
+              fi
+            fi
+
+            [ "$FAIL" -eq 0 ] || { echo "PREFLIGHT FALLÓ"; exit 1; }
+            echo "PREFLIGHT OK"
+          '''
+        }
       }
     }
 
@@ -76,27 +96,36 @@ pipeline {
 
     stage('Docker build') {
       steps {
-        sh "$COMPOSE build $SERVICE"
+        withCredentials([file(credentialsId: "${env.ENV_CRED}", variable: 'ENV_FILE')]) {
+          sh '''
+            docker compose -p "$COMPOSE_PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml build service
+          '''
+        }
       }
     }
 
     stage('Deploy') {
       steps {
-        sh "$COMPOSE up -d --no-deps $SERVICE"
+        withCredentials([file(credentialsId: "${env.ENV_CRED}", variable: 'ENV_FILE')]) {
+          sh '''
+            docker compose -p "$COMPOSE_PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml up -d --no-deps service
+          '''
+        }
       }
     }
 
     stage('Smoke test') {
       steps {
-        // Verifica proceso arriba + HTTP /health + conexión real a MySQL.
         sh '''
           set -u
-          echo "── smoke · turnos-service ──"
-          body=$(docker exec turnos-service wget -qO- http://127.0.0.1:8080/health 2>/dev/null || true)
+          echo "── smoke · turnos-${APP_ENV}-service ──"
+          sleep 4
+          CONTAINER="turnos-${APP_ENV}-service"
+          body=$(docker exec "$CONTAINER" wget -qO- http://127.0.0.1:8080/health 2>/dev/null || true)
 
           if [ -z "$body" ]; then
             echo "  [FAIL] /health no responde"
-            docker logs --tail 40 turnos-service 2>&1 || true
+            docker logs --tail 40 "$CONTAINER" 2>&1 || true
             exit 1
           fi
           echo "  [OK] /health respondió"
@@ -105,7 +134,7 @@ pipeline {
             echo "  [OK] base de datos conectada"
           else
             echo "  [FAIL] el backend vive pero NO llega a la DB: $body"
-            echo "         revisar ENV_DB_HOST / ENV_NET / credenciales de 'turnos-env'"
+            echo "         revisar ENV_DB_HOST / ENV_NET / credenciales de '$ENV_CRED'"
             exit 1
           fi
         '''
@@ -115,8 +144,12 @@ pipeline {
 
   post {
     failure {
-      echo "── logs de turnos-service ──"
-      sh 'docker logs --tail 120 turnos-service 2>&1 || true'
+      sh '''
+        if [ -n "${APP_ENV:-}" ]; then
+          echo "── logs de turnos-${APP_ENV}-service ──"
+          docker logs --tail 120 "turnos-${APP_ENV}-service" 2>&1 || true
+        fi
+      '''
     }
     always {
       sh 'docker image prune -f >/dev/null 2>&1 || true'
