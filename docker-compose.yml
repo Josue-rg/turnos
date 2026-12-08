@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # turnos · stack del proyecto
 #
-# Misma convención que el proyecto anterior:
+# Misma convención que los otros proyectos del EC2:
 #   client/  -> frontend (nginx)
 #   service/ -> backend  (API)
 #   variables ENV_* en el archivo de entorno -> se inyectan al contenedor
@@ -9,16 +9,17 @@
 # Reglas de oro (no romper, son lo que hace que conviva con 2 proyectos más):
 #   1. NUNCA publicar puertos al host (`ports:`). El único que abre 80/443
 #      es nginx. Aquí solo se usa `expose:` (interno).
-#   2. Los nombres van prefijados (`turnos-*`) para no colisionar.
+#   2. Los nombres llevan el ambiente (`ENV_APP_ENV`): turnos-test / turnos-prod.
+#      Así test y prod corren EN PARALELO en el mismo EC2 sin colisionar.
 #   3. La red es EXTERNA: la crea y la administra la infraestructura.
-#   4. docker compose siempre se invoca con `-p turnos` (ver Jenkinsfile).
+#   4. docker compose siempre se invoca con `-p turnos-test` o `-p turnos-prod`
+#      (lo decide el Jenkinsfile según la rama).
 # ─────────────────────────────────────────────────────────────────────────────
-name: turnos
 
 services:
   service:
-    image: turnos-service:v1
-    container_name: turnos-service
+    image: turnos-${ENV_APP_ENV:-prod}-service:v1
+    container_name: turnos-${ENV_APP_ENV:-prod}-service
     build:
       context: ./service
     restart: unless-stopped
@@ -51,10 +52,13 @@ services:
         max-file: "3"
 
   client:
-    image: turnos-client:v1
-    container_name: turnos-client
+    image: turnos-${ENV_APP_ENV:-prod}-client:v1
+    container_name: turnos-${ENV_APP_ENV:-prod}-client
     build:
       context: ./client
+      args:
+        VITE_BASE_PATH: ${ENV_BASE_PATH:-/pro-3/}
+        VITE_API_URL: ${ENV_API_URL:-/pro-3-api/api}
     restart: unless-stopped
     depends_on:
       - service
@@ -80,7 +84,7 @@ networks:
   # y agregarla a la lista de redes del servicio `service`.
   shared:
     external: true
-    name: ${ENV_NET:-app-net}
+    name: ${ENV_NET:-environment_default}
   # db:
   #   external: true
-  #   name: ${ENV_DB_NET:-app-net}
+  #   name: ${ENV_DB_NET:-environment_default}
