@@ -37,40 +37,55 @@ Misma convención que el proyecto anterior: **`client`** es el frontend y
 ## 2. Arquitectura del despliegue
 
 ```
-DNS (subdominio) ──► EC2 ──► nginx (proxy, TLS) ──► turnos-client :80
-                                                 └► turnos-service :8080 ──► MySQL
+DNS (adirdomain.duckdns.org) ──► EC2 ──► nginx (proxy, TLS)
+                                   ├── /pro-3/           ──► turnos-prod-client :80
+                                   ├── /pro-3-api/       ──► turnos-prod-service :8080
+                                   ├── /pro-3-test/      ──► turnos-test-client :80
+                                   └── /pro-3-test-api/  ──► turnos-test-service :8080
 ```
 
-- Un **subdominio por proyecto** (`turnos.mi-equipo.duckdns.org`).
-- El proxy discrimina por `server_name` y separa `/api/`.
+- **Ambos ambientes viven en paralelo** en la misma EC2: `test` y `prod` con
+  contenedores, imágenes y base de datos propios.
+- El proxy discrimina por prefijo (`/pro-3/`, `/pro-3-test/`) y por API.
 - HTTPS se termina en el proxy. Los contenedores hablan HTTP por dentro.
 - **Ningún puerto se publica al host.** El único que abre 80/443 es nginx.
+- **La base de datos es externa** (contenedor MySQL existente, `pmng-persistencia`);
+  este repo no levanta MySQL.
 
 ## 3. Contrato con la infraestructura
 
-Todo vive en un archivo que se carga en Jenkins como credencial **Secret file**
-con ID **`turnos-env`** (mismo patrón que `pmng-env`).
+Todo vive en **dos archivos** que se cargan en Jenkins como credenciales
+**Secret file** (mismo patrón que los otros proyectos del EC2):
+
+| Credencial | Rama | Proyecto Compose |
+|---|---|---|
+| `turnos-env-test` | `test` | `turnos-test` |
+| `turnos-env-prod` | `prod` | `turnos-prod` |
 
 **Infraestructura:**
 
-| Dato | Variable | Ejemplo |
+| Dato | Variable | Ejemplo test / prod |
 |---|---|---|
-| Red Docker externa | `ENV_NET` | `app-net` |
-| Host de MySQL | `ENV_DB_HOST` | `mysql` |
-| Base + usuario + contraseña | `ENV_DB_NAME` / `ENV_DB_USER` / `ENV_DB_PASS` | `turnos_db` |
-| Subdominio | — | `turnos.equipo.duckdns.org` |
-| Certificado TLS | — | Let's Encrypt |
+| Ambiente | `ENV_APP_ENV` | `test` / `prod` |
+| Subpath del frontend | `ENV_BASE_PATH` | `/pro-3-test/` / `/pro-3/` |
+| Prefijo de la API | `ENV_API_URL` | `/pro-3-test-api/api` / `/pro-3-api/api` |
+| Red Docker externa | `ENV_NET` | `environment_default` |
+| Host de MySQL | `ENV_DB_HOST` | `pmng-persistencia` |
+| Base | `ENV_DB_NAME` | `turnos_test` / `turnos_db` |
+| Usuario + contraseña | `ENV_DB_USER` / `ENV_DB_PASS` | los de la infraestructura |
+| Dominio | — | `adirdomain.duckdns.org` |
+| Certificado TLS | — | Let's Encrypt (proxy del EC2) |
 
 **Aplicación:**
 
 | Dato | Variable | Nota |
 |---|---|---|
 | Secreto de sesión | `ENV_JWT_SECRET` | mínimo 24 caracteres · `openssl rand -base64 48` |
-| SuperAdmin inicial | `ENV_ADMIN_EMAIL` / `ENV_ADMIN_PASSWORD` | solo se usa si aún no existe un SuperAdmin |
+| SuperAdmin inicial | `ENV_ADMIN_EMAIL` / `ENV_ADMIN_PASSWORD` | opcional: si no existe, se crea desde la pantalla de acceso |
 | Zona horaria | `ENV_TZ` | por defecto `America/Mexico_City` |
 
 > **La base de datos no se crea desde este repo.** La base y el usuario los
-> provisiona quien administra MySQL. El backend **sí crea sus tablas** al
+> provisiona la infraestructura. El backend **solo crea sus tablas** al
 > arrancar (equivalente al `ddl-auto=update` de Spring).
 
 ### Bloque de proxy que la infraestructura debe agregar
@@ -78,31 +93,48 @@ con ID **`turnos-env`** (mismo patrón que `pmng-env`).
 ```nginx
 server {
     listen 443 ssl;
-    server_name turnos.equipo.duckdns.org;
+    server_name adirdomain.duckdns.org;
 
-    ssl_certificate     /etc/letsencrypt/live/turnos.equipo.duckdns.org/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/turnos.equipo.duckdns.org/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/adirdomain.duckdns.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/adirdomain.duckdns.org/privkey.pem;
 
-    # API — SIN barra final en proxy_pass para que /api se preserve.
-    location /api/ {
-        proxy_pass http://turnos-service:8080;
+    # ── PROD ────────────────────────────────────────────────────────────────
+    # Frontend: quita /pro-3/ antes de llegar al contenedor.
+    location /pro-3/ {
+        proxy_pass http://turnos-prod-client:80/;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # API: /pro-3-api/api/... -> contenedor /api/...
+    location /pro-3-api/ {
+        proxy_pass http://turnos-prod-service:8080/;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    location / {
-        proxy_pass http://turnos-client:80;
+    # ── TEST (nginx elige la coincidencia más larga, no importa el orden) ────
+    location /pro-3-test/ {
+        proxy_pass http://turnos-test-client:80/;
         proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /pro-3-test-api/ {
+        proxy_pass http://turnos-test-service:8080/;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
 
-> ⚠️ **La barra final en `proxy_pass` es la causa #1 de 404.**
-> `http://turnos-service:8080;` → preserva `/api/...` (correcto).
-> `http://turnos-service:8080/;` → borra `/api` y todo da 404.
+> ⚠️ **La barra final en `proxy_pass` es la que quita el prefijo.**
+> `http://turnos-prod-service:8080/;` convierte `/pro-3-api/api/x` en `/api/x`
+> (correcto). Sin la barra final se duplicaría el prefijo y todo daría 404.
 
 > 💡 `X-Forwarded-Proto` no es opcional: sin esa cabecera la cookie de sesión
 > podría marcarse como insegura y el login fallaría tras el proxy.
@@ -110,15 +142,19 @@ server {
 ## 4. Puesta en marcha
 
 ```bash
-# 1. Cargar las variables como credencial Secret file en Jenkins (ID: turnos-env)
+# 1. Cargar las variables como credenciales Secret file en Jenkins:
+#    - turnos-env-test  (ENV_APP_ENV=test)
+#    - turnos-env-prod  (ENV_APP_ENV=prod)
+
 # 2. Verificar que nginx y MySQL estén en la misma red
-docker network inspect app-net --format '{{range .Containers}}{{.Name}} {{end}}'
+docker network inspect environment_default --format '{{range .Containers}}{{.Name}} {{end}}'
 
-# 3. Desplegar
-docker compose -p turnos --env-file /ruta/turnos-env up -d --build
+# 3. Desplegar cada ambiente (lo hace el Jenkinsfile automáticamente)
+docker compose -p turnos-test --env-file /ruta/turnos-env-test up -d --build
+docker compose -p turnos-prod --env-file /ruta/turnos-env-prod up -d --build
 
-# 4. Generar el certificado
-certbot certonly --webroot -w ./certbot/www -d turnos.equipo.duckdns.org
+# 4. Generar el certificado (una sola vez, en el proxy del EC2)
+certbot certonly --webroot -w ./certbot/www -d adirdomain.duckdns.org
 ```
 
 Al primer arranque, si no existe ningún SuperAdmin, la pantalla de acceso muestra el
@@ -161,11 +197,17 @@ ese registro público nunca puede asignarse otro rol.
 Cada pipeline hace **Preflight → Build/Verify → Docker → Deploy → Smoke test** y
 usa `up -d --no-deps`, así un cambio en el frontend no reinicia el backend.
 
-La credencial es siempre `turnos-env`, pero **cada entorno usa su propia copia**:
-se crean dos carpetas en Jenkins (`turnos/test` y `turnos/prod`), cada una con su
-credencial *Secret file* `turnos-env` (credenciales con el mismo ID en carpetas
-distintas no chocan). Así test y prod apuntan a bases de datos y secretos distintos
-sin cambiar el `Jenkinsfile`.
+La credencial y el proyecto Compose **se eligen según la rama** dentro del
+`Jenkinsfile`:
+
+| Rama | `ENV_APP_ENV` | Proyecto Compose | Credencial |
+|---|---|---|---|
+| `test` | `test` | `turnos-test` | `turnos-env-test` |
+| `prod` | `prod` | `turnos-prod` | `turnos-env-prod` |
+
+Así test y prod apuntan a bases de datos y secretos distintos y corren en
+paralelo sin colisionar. Si la rama no es `test` ni `prod`, el pipeline falla
+a propósito.
 
 Cada job necesita su **webhook** en GitHub (Settings → Webhooks) apuntando a
 `http://<jenkins>/github-webhook/`.
@@ -190,13 +232,18 @@ no despliega nada: hay que abrir el PR y mergearlo.
 - La última agenda y el historial se guardan en el dispositivo y se muestran
   marcados como *datos guardados* cuando no hay red.
 - `/api/` **nunca** se cachea: no se muestran citas viejas como si fueran actuales.
+- Las rutas del manifest, los iconos y el service worker usan el subpath del
+  ambiente (`/pro-3/` o `/pro-3-test/`), así la PWA instala igual en ambos.
 
 ## 8. Desarrollo local
 
 ```bash
 cd service && npm install && npm run dev    # :8080
-cd client  && npm install && npm run dev    # :5173, proxy /api → :8080
+cd client  && npm install && npm run dev    # http://localhost:5173/pro-3/
 ```
+
+El frontend toma el subpath de `VITE_BASE_PATH` (por defecto `/pro-3/`) y la API
+de `VITE_API_URL` (por defecto `/api`, que Vite manda a `:8080`).
 
 Variables mínimas para correr en local:
 
